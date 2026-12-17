@@ -12,7 +12,9 @@
 # **不能建造**：它没有 building::，所以不进建造栏、也没有解锁行——它只由层数据放下。不要给它加 building::。
 #
 # tasks:: 是这个方块绑定的任务，**从上到下依次进行**：每步可以是 deliver（交付指定物品指定数量）或
-# rate（至少以指定速率输入指定物品，docs/GAME_DESIGN.md §1.53）；本方块绑定两条 deliver。交付通过它
+# rate（至少以指定速率输入指定物品，docs/GAME_DESIGN.md §1.53）；本方块绑定两条 deliver。每步可以写
+# 稳定 id（id:"..."，docs/SAVE.md）：存档按 id 找回当前步骤，内容里的任务重排/增删后读档仍对得上；
+# 不写 id 时条目名就是 id。交付通过它
 # 自己的 container 完成——物品一进容器就计入进度，够数时正好消费要求数量；当前 deliver 任务需要的
 # 物品留在容器里的数量就是“当前进度”。capacity 100 足够装下两步、也不会卡住第二次交付。
 #
@@ -29,10 +31,12 @@ structure::
             height:1
         tasks::
             first_delivery::
+                id:"deliver_10_stone"
                 type:"deliver"
                 item:"stone"
                 count:10
             second_delivery::
+                id:"deliver_25_stone"
                 type:"deliver"
                 item:"stone"
                 count:25

@@ -169,4 +169,23 @@ bool ResearchTree::prereqs_met(usize index, const ResearchState& state) const {
     return true;
 }
 
+bool research_researched(const ContentRegistry& registry, const ResearchState& state,
+                         std::string_view content, std::string_view kind) {
+    if (content.empty()) return false;
+    if (!kind.empty()) {
+        const ContentKind parsed = content_kind_from_name(kind);
+        if (parsed == ContentKind::Count) return false;
+        const ContentId id = registry.find(parsed, content);
+        if (id == kNoContent) return false;
+        return state.researched(parsed, id);
+    }
+    // No kind named: any kind carrying that content name counts (the node's name is its content name).
+    for (usize raw = 0; raw < kContentKindCount; ++raw) {
+        const ContentKind parsed = static_cast<ContentKind>(raw);
+        const ContentId id = registry.find(parsed, content);
+        if (id != kNoContent && state.researched(parsed, id)) return true;
+    }
+    return false;
+}
+
 } // namespace mine

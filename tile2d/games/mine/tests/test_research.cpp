@@ -421,4 +421,63 @@ T2D_TEST(the_first_layer_the_player_sees_meets_min_layer_one) {
     T2D_CHECK_FALSE(layer_reaches(1, -1));
 }
 
+T2D_TEST(research_researched_answers_a_named_kind_from_the_state) {
+    Fixture fixture;
+    const ContentId warehouse_stone = fixture.add_node(ContentKind::Warehouse, "stone", {}, true);
+    fixture.add_plain(ContentKind::Item, "stone");
+    fixture.add_plain(ContentKind::Structure, "wall");
+    ResearchState state;
+    state.reset(fixture.registry, fixture.definitions);
+    // Nothing is researched yet; an unknown kind, an unknown content and a kind mismatch are false.
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "warehouse"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "item"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "wall", "structure"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "structure"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "missing", "warehouse"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "widget"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "Warehouse"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "", "warehouse"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "", ""));
+    // Content that is not a research node has no row: setting it changes nothing and it is never true.
+    T2D_CHECK_FALSE(state.set_researched(ContentKind::Item,
+                                        fixture.registry.find(ContentKind::Item, "stone"), true));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "item"));
+    T2D_CHECK(state.set_researched(ContentKind::Warehouse, warehouse_stone, true));
+    T2D_CHECK(research_researched(fixture.registry, state, "stone", "warehouse"));
+    T2D_CHECK(research_researched(fixture.registry, state, "stone"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "item"));
+    // An empty registry and state answer false; no ResearchTree was built anywhere in this test.
+    const ContentRegistry empty_registry;
+    const ResearchState empty_state;
+    T2D_CHECK_FALSE(research_researched(empty_registry, empty_state, "stone", "warehouse"));
+    T2D_CHECK_FALSE(research_researched(empty_registry, empty_state, "stone"));
+}
+
+T2D_TEST(research_researched_without_kind_accepts_any_kind_with_that_name) {
+    Fixture fixture;
+    fixture.add_plain(ContentKind::Item, "stone");
+    const ContentId warehouse_stone = fixture.add_node(ContentKind::Warehouse, "stone", {}, true);
+    fixture.add_plain(ContentKind::Warehouse, "crate");
+    const ContentId structure_crate = fixture.add_node(ContentKind::Structure, "crate", {}, true);
+    ResearchState state;
+    state.reset(fixture.registry, fixture.definitions);
+    // No kind: nothing is researched anywhere yet.
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "crate"));
+    // Only the warehouse stone is a research node; the item stone carries the name but has no row.
+    T2D_CHECK(state.set_researched(ContentKind::Warehouse, warehouse_stone, true));
+    T2D_CHECK(research_researched(fixture.registry, state, "stone"));
+    T2D_CHECK(research_researched(fixture.registry, state, "stone", "warehouse"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "stone", "item"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "crate"));
+    T2D_CHECK(state.set_researched(ContentKind::Structure, structure_crate, true));
+    T2D_CHECK(research_researched(fixture.registry, state, "crate"));
+    T2D_CHECK(research_researched(fixture.registry, state, "crate", "structure"));
+    // The plain warehouse crate shares the content name but is not a research node.
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "crate", "warehouse"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "bench"));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "", ""));
+    T2D_CHECK_FALSE(research_researched(fixture.registry, state, "", "warehouse"));
+}
+
 T2D_TEST_MAIN

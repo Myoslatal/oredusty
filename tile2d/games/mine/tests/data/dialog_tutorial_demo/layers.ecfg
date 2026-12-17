@@ -1,0 +1,40 @@
+# 教程 dialog 检测器演示包层（docs/GAME_DESIGN.md §1.64）：
+# 层 1 dialog_showcase（16x9、三层瓦片层、泥地地板），只用本体内容：
+#   block (7,1) 层 2  2x1 任务方块（占 (7,1)-(8,1)），挂两条教程：
+#     welcome：op:"dialog" texts 三段（无 description，面板直接显示当前段与蓝色 NEXT；
+#       点击 NEXT 逐段显示，第三段后再点一次即完成并进入 press_c）；
+#     press_c：op:"key" key:"C" trigger:"press"，描述 Press C to centre the view.。
+layer::
+    dialog_showcase::
+        size::
+            width:16
+            height:9
+            tile_layers:3
+        floor::
+            layer:0
+            full_flash:"dirt"
+        place_block::
+            block::
+                kind:"structure"
+                content:"task_block"
+                layer:2
+                x:7
+                y:1
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            welcome::
+                                id:"welcome"
+                                detector::
+                                    op:"dialog"
+                                    texts:["Welcome to the mine.", "Drag drops onto a warehouse to store them.", "Click NEXT to continue."]
+                            press_c::
+                                id:"press_c"
+                                description:"Press C to centre the view."
+                                detector::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"

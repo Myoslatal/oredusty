@@ -1,0 +1,54 @@
+# 教程 research 检测器演示包层（docs/GAME_DESIGN.md §1.63）：
+# 层 1 research_showcase（16x9、三层瓦片层、泥地地板），只用本体内容：
+#   bank  (5,4) 层 2  本体石头仓库（warehouse::stone，容量 100），container:: 装 50 块石头
+#     （选中它付研究费；研究石头仓库要 20 石，付完仓库剩 30/100）；
+#   block (7,1) 层 2  2x1 任务方块（占 (7,1)-(8,1)），挂两条教程：
+#     study_storage：op:"research" content:"stone" kind:"warehouse"——要求玩家已研究石头仓库
+#       （根节点，进入科技树后默认已选中，Enter 即可研究）；
+#     press_c：op:"key" key:"C" trigger:"press"——按 C 完成整条链。
+# 需求文案由 tutorial.requirement.research 与内容显示名生成：RESEARCH STONE WAREHOUSE。
+layer::
+    research_showcase::
+        size::
+            width:16
+            height:9
+            tile_layers:3
+        floor::
+            layer:0
+            full_flash:"dirt"
+        place_block::
+            bank::
+                kind:"warehouse"
+                content:"stone"
+                layer:2
+                x:5
+                y:4
+                subobject::
+                    container::
+                        items:["stone",50]
+            block::
+                kind:"structure"
+                content:"task_block"
+                layer:2
+                x:7
+                y:1
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            study_storage::
+                                id:"study_storage"
+                                description:"Select the stone warehouse, open TECHNOLOGY and research the stone warehouse."
+                                detector::
+                                    op:"research"
+                                    content:"stone"
+                                    kind:"warehouse"
+                            press_c::
+                                id:"press_c"
+                                description:"Press C to centre the view."
+                                detector::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"

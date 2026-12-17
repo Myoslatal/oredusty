@@ -19,6 +19,8 @@
 
 #include <mine/runtime/component.h>
 
+#include <mine/types/tutorial_input.h>
+
 #include <t2d/core/types.h>
 
 #include <type_traits>
@@ -27,6 +29,7 @@ namespace mine::runtime {
 namespace content {
 
 using t2d::f32;
+using t2d::i32;
 using t2d::u32;
 using t2d::u64;
 using t2d::u8;
@@ -298,6 +301,102 @@ struct TaskFunctions {
     void (*tick)(const void* shared, void* data, f32 now, f32 delta_seconds);
 };
 
+// --- tutorial ------------------------------------------------------------------------------------
+/// Bounds of one tutorial block: how many tutorials a task block's "tutorial::" table may define, and
+/// how big one tutorial's detector expression may be (operator nodes, key leaves, nesting depth). The
+/// instance state below is a fixed-size block sized by the leaf bound, so these are ABI, not taste.
+/// (docs/GAME_DESIGN.md section 1.59).
+inline constexpr u32 kMaxTutorialSteps = 16;
+inline constexpr u32 kMaxTutorialLeaves = 8;
+inline constexpr u32 kMaxTutorialDetectors = 16;
+inline constexpr u32 kMaxTutorialDepth = 8;
+/// Longest tutorial id a content file may give one tutorial, in bytes.
+inline constexpr u32 kMaxTutorialIdBytes = 128;
+/// Most dump_position variables one tutorial block may define, and the longest variable name in bytes.
+inline constexpr u32 kMaxTutorialVariables = 8;
+inline constexpr u32 kMaxTutorialVariableNameBytes = 32;
+/// Most preset texts one dialog leaf may list (docs/GAME_DESIGN.md section 1.64).
+inline constexpr u32 kMaxTutorialDialogTexts = 16;
+/// What a tutorial variable holds: nothing yet, or a grid position (docs/GAME_DESIGN.md section 1.60).
+inline constexpr u32 kTutorialValueNone = 0;
+inline constexpr u32 kTutorialValuePosition = 1;
+
+/// One tutorial variable's value: a kind tag and, for a position, the cell (x, y). A slot that was
+/// never set holds kTutorialValueNone and 0 / 0.
+struct TutorialValue {
+    u32 kind;
+    i32 x;
+    i32 y;
+};
+
+/// One container leaf's "new stock" observation (track:add, docs/GAME_DESIGN.md section 1.61): the
+/// cell it last looked at, how many of its item the container held then, and whether that look is
+/// valid. A leaf with no valid observation takes the current stock as its baseline on the next look.
+struct TutorialContainerSeen {
+    i32 x;
+    i32 y;
+    u32 count;
+    u32 valid;
+};
+
+/// The instance state of the tutorial subobject: which tutorial is being shown (current), which detector
+/// nodes have latched as done (latched, a bit per node index), whether the judge delay is counting
+/// (judging), how long it has been counting (judge_elapsed), how long each key leaf of a **hold**
+/// detector has been held (elapsed, per leaf index), the values of the block's dump_position
+/// variables (variables, one slot per TutorialProgram::variables entry in the same order), the
+/// per-leaf container observations (container; transient, not saved - a load takes a new baseline),
+/// and the per-leaf dialog pages (dialog; transient, not saved - the number of preset texts shown so
+/// far, a load starts again at the first text). The TUTS chunk saves the rest (docs/SAVE.md).
+struct TutorialData {
+    u32 current;
+    u32 latched;
+    u32 judging;
+    u32 reserved;
+    f32 judge_elapsed;
+    f32 elapsed[kMaxTutorialLeaves];
+    TutorialValue variables[kMaxTutorialVariables];
+    TutorialContainerSeen container[kMaxTutorialLeaves];
+    u32 dialog[kMaxTutorialLeaves];
+};
+
+/// The tutorial system's table. \p program is a mine::types::TutorialProgram* (the parsed definition:
+/// steps, detector expression, judge/retry/on_fail), passed as the shared argument like any other
+/// component's definition; the instance data is TutorialData. \p input is the frame's keyboard state
+/// (types/tutorial_input.h).
+struct TutorialFunctions {
+    InterfaceTableHeader header;
+    u32 (*count)(const void* program, void* data);
+    u32 (*current)(const void* program, void* data);
+    u32 (*latched)(const void* program, void* data);
+    u8 (*judging)(const void* program, void* data);
+    f32 (*judge_elapsed)(const void* program, void* data);
+    f32 (*elapsed_of)(const void* program, void* data, u32 leaf);
+    /// Advances the tutorial system by \p delta_seconds: evaluates the current tutorial's detector
+    /// expression, runs the judge/retry/on_fail rules and returns one of mine::types::TutorialTick's
+    /// values. At most one tutorial advance or jump per call.
+    u32 (*tick)(const void* program, void* data, const mine::types::TutorialInput* input, f32 delta_seconds);
+    /// Restores the saved state: current is clamped, latched is masked to the current tutorial's node
+    /// count, judging is 0 or 1, judge_elapsed and the elapsed seconds are clamped to finite >= 0. The
+    /// variables and the container observation memory are cleared (the reader sets saved variables
+    /// afterwards; a load takes a new stock baseline for track:add).
+    void (*restore)(const void* program, void* data, u32 current, u32 latched, u8 judging, f32 judge_elapsed,
+                    const f32* elapsed, u32 elapsed_count);
+    /// Reads variable slot \p index: returns the value's kind (kTutorialValueNone for an unset or
+    /// out-of-range slot) and writes the value to \p out when it is not null.
+    u32 (*variable_get)(const void* program, void* data, u32 index, TutorialValue* out);
+    /// Writes variable slot \p index (out-of-range is ignored): only kTutorialValueNone and
+    /// kTutorialValuePosition are kept, anything else is stored as None.
+    void (*variable_set)(const void* program, void* data, u32 index, TutorialValue value);
+    /// The page a dialog leaf is showing: 0-based, clamped to its text count (count = every text has
+    /// been shown). 0 for a leaf that is not a dialog.
+    u32 (*dialog_page)(const void* program, void* data, u32 leaf);
+    /// Shows the next dialog text: increments the page while it is below the leaf's text count and
+    /// returns the new page; otherwise returns the page unchanged (0 for a leaf that is not a
+    /// dialog). The page is transient: the tick reads a dialog leaf as satisfied only once every
+    /// text has been shown, and reset_state/restore clear it back to 0.
+    u32 (*dialog_advance)(const void* program, void* data, u32 leaf);
+};
+
 // --- the C surface stays a C surface -------------------------------------------------------------
 static_assert(std::is_standard_layout_v<ContainerSlot> && std::is_trivially_copyable_v<ContainerSlot>);
 static_assert(std::is_standard_layout_v<ContainerData> && std::is_trivially_copyable_v<ContainerData>);
@@ -325,6 +424,11 @@ static_assert(std::is_standard_layout_v<TaskDelivery> && std::is_trivially_copya
 static_assert(std::is_standard_layout_v<TaskShared> && std::is_trivially_copyable_v<TaskShared>);
 static_assert(std::is_standard_layout_v<TaskData> && std::is_trivially_copyable_v<TaskData>);
 static_assert(std::is_standard_layout_v<TaskFunctions>);
+static_assert(std::is_standard_layout_v<TutorialValue> && std::is_trivially_copyable_v<TutorialValue>);
+static_assert(std::is_standard_layout_v<TutorialContainerSeen> &&
+              std::is_trivially_copyable_v<TutorialContainerSeen>);
+static_assert(std::is_standard_layout_v<TutorialData> && std::is_trivially_copyable_v<TutorialData>);
+static_assert(std::is_standard_layout_v<TutorialFunctions>);
 static_assert(!std::is_polymorphic_v<ContainerFunctions>);
 static_assert(!std::is_polymorphic_v<ClickFunctions>);
 static_assert(!std::is_polymorphic_v<DragFunctions>);
@@ -334,6 +438,8 @@ static_assert(!std::is_polymorphic_v<SysBuildingFunctions>);
 static_assert(!std::is_polymorphic_v<DrillFunctions>);
 static_assert(!std::is_polymorphic_v<TaskData>);
 static_assert(!std::is_polymorphic_v<TaskFunctions>);
+static_assert(!std::is_polymorphic_v<TutorialData>);
+static_assert(!std::is_polymorphic_v<TutorialFunctions>);
 
 } // namespace content
 } // namespace mine::runtime

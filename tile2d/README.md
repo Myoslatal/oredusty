@@ -20,7 +20,7 @@ that direction. What is left is what the game actually uses, and it is all teste
 | `t2d/net` | the channel: shared-memory rings, KCP over UDP, framing, the session handshake, map chunk transfer | `test_kcp`, `test_protocol` |
 | `t2d/save` | the save archive: a versioned `.t2dsave` container (magic, game name and version, chunks with id/version/size/CRC-32) with encode/decode, file helpers and payload reader/writer; **header only**, so a game compiles it into itself | `test_save` |
 | `t2d/render` | one batched quad pipeline for tiles, rectangles and text, a glyph atlas, a tile map renderer that draws a bounded `TileMap` (absolute authored cells) or a resident `OpenWorld` (relative space, chunk culling and chunk/tile stats), the procedural bitmap font | `test_render_offscreen`, `test_sprite_projection` |
-| `games/mine` | the game: session shell, content registry with per-save id tables, the **packed map grid** and the **world** built on it (layers, plots, the refresh and tick passes), the sandbox, the mod host (manifests, load order, the native ABI) — and the **launcher** that runs all of it out of a code table | `test_mine_menu`, `test_registry`, `test_component_runtime`, `test_content_runtime`, `test_mod_runtime`, `test_content_loader`, `test_content_grid`, `test_mine_types`, `test_world`, `test_sandbox`, `test_content_pack`, `test_mod_package`, `test_mine_table`, `test_game_save`, `test_research`, `test_research_state`, `test_text_input`, `test_save_library`, `test_save_list` |
+| `games/mine` | the game: session shell, content registry with per-save id tables, the **packed map grid** and the **world** built on it (layers, plots, the refresh and tick passes), the sandbox, the mod host (manifests, load order, the native ABI), task blocks with stable task ids, the tutorial sub-object (key, build, container, research and dialog detectors, dump_position variables, container probes, read-error `on_error` branches and research probes, the judge delay, retry/branch, the top-left panel with dialog preset texts and a clickable blue NEXT, the TUTS save chunk) — and the **launcher** that runs all of it out of a code table | `test_mine_menu`, `test_registry`, `test_component_runtime`, `test_content_runtime`, `test_mod_runtime`, `test_content_loader`, `test_content_grid`, `test_mine_types`, `test_world`, `test_sandbox`, `test_content_pack`, `test_mod_package`, `test_mine_table`, `test_tasks`, `test_sys_building`, `test_events`, `test_tutorial`, `test_game_save`, `test_research`, `test_research_state`, `test_text_input`, `test_save_library`, `test_save_list` |
 | `games/mefemma` | a **second, independent game project**: its own scene stack, DrawList, 2D renderer, assets, input and settings — the framework a game is written on, with no world model and no content of its own (its first-run scene asks once for a save directory and records it in `redirect.ecfg`; the Settings menu saves the language in that save directory's `config.ecfg`; the optional engine open world is shown working by its `openworld` scene: two test tiles, two test chunks, streamed, saved, and placeable at an ultra-far absolute chunk; see below) | `test_draw_list`, `test_scene_stack`, `test_settings`, `test_input`, `test_data_paths`, `test_first_run`, `test_scenes`, `test_open_world_scene` |
 
 ## Layout
@@ -55,7 +55,7 @@ parallel** - the build trees are independent, and each target's tests run with `
 takes about three minutes one at a time finishes in well under one. The job count is split between the
 targets (`VERIFY_JOBS=8 tools/verify.sh` to say how many cores to use); logs land in `build/verify/`.
 
-The whole suite is pure CPU work and finishes in about five seconds (45 suites, measured with `ctest` on
+The whole suite is pure CPU work and finishes in about eight seconds (49 suites, measured with `ctest` on
 the `mine-debug` preset): the deterministic parts run in milliseconds, and the slowest suite is the CFF
 interpreter comparing every glyph of the Noto CJK collections (3.5 s). The `no-renderer` preset builds the tile map, the text engine and the networking
 without Vulkan, GLFW or either game — the split that lets a dedicated server exist later.
@@ -69,38 +69,42 @@ without Vulkan, GLFW or either game — the split that lets a dedicated server e
     tests/test_executable          2 cases /  18 checks  the running program's path, and the directory rule that finds what is beside it
     tests/test_font               10 cases / 101 checks  sfnt containers, cmaps, metrics, TrueType outlines
     tests/test_cff                16 cases / 374 checks  CFF Type 2 outlines, against fontTools as an oracle
-    tests/test_text                9 cases / 439 checks  UTF-8, language tables, the line box, the shipped interface strings
+    tests/test_text                9 cases / 525 checks  UTF-8, language tables, the line box, the shipped interface strings
     tests/test_module              5 cases /  33 checks  loading a library at run time, symbols, unloading
     tests/test_code_table         33 cases / 333 checks  real compiler output packed into a table, two tables merged, a mod replacing what it was loaded by, and every hazard docs/ABI.md measured
     tests/test_kcp                11 cases / 213 checks  reliability over a lossy link, 1 MiB transfer, wire format
     tests/test_protocol           15 cases /1265 checks  framing, every payload, truncation, the shared-memory rings
-    tests/test_sprite_projection   2 cases /  29 checks  the 2D projection, without a GPU
+    tests/test_sprite_projection   3 cases /  39 checks  the 2D projection, without a GPU
     tests/test_render_offscreen   17 cases / 169 checks  real rendering with pixel readback, text inside its line box, a 512² map culled to the view, and a relative-coordinate open world culled by chunk and by view, including one a million chunks and one at the near-limit absolute origin (skips without a device)
     games/mine/tests/test_mine_menu      12 cases / 274 checks  the start screen as a state machine: the save submenu and its pages, too
     games/mine/tests/test_registry       10 cases / 132 checks  content ids and the per-save name -> id table
     games/mine/tests/test_content_loader  6 cases /  36 checks  .ecfg content file -> registry -> save table
     games/mine/tests/test_content_grid    5 cases / 105 checks  four byte cells, layers allocated on first write, O(1) fill counts
     games/mine/tests/test_component_runtime  12 cases / 211 checks  data-only objects: registry, archetypes, object bytes, active interface tables and overrides
-    games/mine/tests/test_content_runtime  12 cases / 322 checks  built-in C component tables: container, click, drag, ticker, preview, building, drill
-    games/mine/tests/test_mod_runtime       3 cases /  61 checks  a real dlopen mod registering a custom component/tile, shared state, save/load and an override
-    games/mine/tests/test_mine_types     12 cases / 151 checks  plots as data: identity, footprints, the two kinds, runtime definitions, floors and ore
-    games/mine/tests/test_world          19 cases / 194 checks  a layer built out of content: plots, footprints, the dice, the two passes, the spatial index, placed blocks
-    games/mine/tests/test_layer_rules    25 cases / 831 checks  the story's layers in data: the size, the floor creator, placed blocks, the scatter generator, the depth a HUD shows
+    games/mine/tests/test_content_runtime  12 cases / 425 checks  built-in C component tables: container, click, drag, ticker, preview, drill, task, sys_building, tutorial
+    games/mine/tests/test_mod_runtime       6 cases / 110 checks  a real dlopen mod registering a custom component/tile, shared state, save/load, an override and the event-table triggers of mod API v3
+    games/mine/tests/test_mine_types     13 cases / 169 checks  plots as data: identity, footprints, the two kinds, runtime definitions, floors and ore
+    games/mine/tests/test_world          21 cases / 230 checks  a layer built out of content: plots, footprints, the dice, the two passes, the spatial index, placed blocks
+    games/mine/tests/test_layer_rules    28 cases / 912 checks  the story's layers in data: the size, the floor creator, placed blocks (and their tutorial chains), the scatter generator, the depth a HUD shows
     games/mine/tests/test_entities        8 cases / 129 checks  things that are not on a cell: free positions, movement, the cadence, the quadtree a radius query walks
     games/mine/tests/test_drops           7 cases / 151 checks  what lies in a layer and is not updated by it, its `drop::` definer, and the pointer drag
-    games/mine/tests/test_drills         10 cases / 132 checks  the entity plot that mines the ore under it: hardness / power, and the drop it throws out
+    games/mine/tests/test_drills         10 cases / 136 checks  the entity plot that mines the ore under it: hardness / power, and the drop it throws out
+    games/mine/tests/test_tasks          21 cases / 248 checks  the task chain: tasks:: data, stable task ids, deliver and rate steps, windows and holds, and the TASK save chunk
+    games/mine/tests/test_sys_building   10 cases / 187 checks  the system building in the middle of a sweep, the completion event, and the target it turns into
     games/mine/tests/test_warehouses      7 cases / 114 checks  the runtime warehouse: container component, click, drag link, and the drag
     games/mine/tests/test_double_click    8 cases /  28 checks  two presses on one cell inside a window: the gesture a selection is made of
-    games/mine/tests/test_build_sidebar  4 cases / 63 checks  the build sidebar: categories, picking, where its parts are, the pages
+    games/mine/tests/test_build_sidebar   4 cases /  63 checks  the build sidebar: categories, picking, where its parts are, the pages
     games/mine/tests/test_building_unlocks  8 cases / 100 checks  which buildings a save has unlocked: the data's defaults, a reload, and the save blob
-    games/mine/tests/test_game_save  10 cases / 160 checks  a mine saved to a .t2dsave and read back: session, world, plots, containers, drops, sweeps, unlocks, research, custom components - all of it or none of it
-    games/mine/tests/test_research  13 cases / 141 checks  the technology tree: research:: fields, parents, cycles, depth and layout, visibility, one multi-node tree revealed a level at a time, 1-based layers
-    games/mine/tests/test_research_state  5 cases / 35 checks  which nodes a save has studied: the RST1 blob, the name remap and its refusals
-    games/mine/tests/test_text_input  7 cases / 81 checks  the save name field: UTF-8 text, the caret, CJK/emoji as one character, the limit, tab as text
-    games/mine/tests/test_save_library  8 cases / 92 checks  a directory per save slot, one auto.t2dsave in it, and the names a file system takes (a tab is one)
-    games/mine/tests/test_save_list  8 cases / 66 checks  the save list: a row per slot, the recent automatic save under an open one, the selection
+    games/mine/tests/test_events         14 cases /  87 checks  the game's event table: named events, four trigger shapes, contexts and removal
+    games/mine/tests/test_tutorial       106 cases / 2864 checks  the tutorial sub-object: key, build, container, research and dialog detectors, dump_position variables, container probes, on_error read-error branches and research probes, description interpolation, persistence, the judge delay, retry/branch, requirement text, dialog texts and the clickable blue NEXT, the layer listener, the container lookups and the TUTS chunk
+    games/mine/tests/test_game_save     22 cases / 388 checks  a mine saved to a .t2dsave and read back: session, world, plots, containers, drops, sweeps, unlocks, research, tasks (by id), tutorials (by id), custom components - all of it or none of it
+    games/mine/tests/test_research       15 cases / 172 checks  the technology tree: research:: fields, parents, cycles, depth and layout, visibility, one multi-node tree revealed a level at a time, 1-based layers, and research_researched (named kind, omitted kind, unknown content/kind, non-research content)
+    games/mine/tests/test_research_state  5 cases /  35 checks  which nodes a save has studied: the RST1 blob, the name remap and its refusals
+    games/mine/tests/test_text_input      7 cases /  81 checks  the save name field: UTF-8 text, the caret, CJK/emoji as one character, the limit, tab as text
+    games/mine/tests/test_save_library    8 cases /  92 checks  a directory per save slot, one auto.t2dsave in it, and the names a file system takes (a tab is one)
+    games/mine/tests/test_save_list       8 cases /  66 checks  the save list: a row per slot, the recent automatic save under an open one, the selection
     games/mine/tests/test_sandbox        28 cases / 719 checks  the sandbox: map, palette, camera, reload by name, layouts, the playtest pointer
-    games/mine/tests/test_content_pack   19 cases / 311 checks  packs: a directory per pack, several files each, headers, order, collisions, art, includes
+    games/mine/tests/test_content_pack   19 cases / 366 checks  packs: a directory per pack, several files each, headers, order, collisions, art, includes
     games/mine/tests/test_content_search  5 cases /  41 checks  the packs and content directories beside the executable, and a pack and a mod sharing one
     games/mine/tests/test_mod_package     9 cases / 104 checks  mod manifests, dependency order, collisions, a native module
     games/mine/tests/test_content_list    9 cases / 238 checks  the list of sources a load came from, failures included
@@ -488,7 +492,10 @@ plot and its tasks are both built, docs/GAME_DESIGN.md sections 1.51 and 1.52) t
 (52,50) and that **cannot be built** (it declares no `building::`, so it is in no build category and on
 no unlock row), and the **first story layer** (`layer:: entrance::`, 100×100, dirt under it, 20 to 35
 stone). The task block's `tasks::` in `content/task_blocks.ecfg` bind two **deliver** steps — 10 then
-25 stone — and a click on the block shows the chain's progress (see the task panel below). The task
+25 stone, with stable ids `deliver_10_stone` and `deliver_25_stone` — and a click on the block
+shows the chain's progress (see the task panel below). Its `subobject:: tutorial::` carries the game's
+first tutorial chain — `press_b` (press B), `hold_w` (hold W for a second) and `centre_and_zoom` (press C
+and =) — shown in a panel at the top left of the world view (docs/GAME_DESIGN.md section 1.59). The task
 system has a second step type, **rate**: deliver an item at least at a given speed (items per second)
 over a measured window (`window`, one second when it is not written) — the step is done when the last
 window's deliveries reach `ceil(rate * window)`, the surplus stays in the container, and the panel shows
@@ -506,9 +513,10 @@ it is not in the palette.
         ores.ecfg            ore:: stone::    with image:"art/ore_stone.png"
         drills.ecfg          drill:: stone::  base + top, dig_power:1, costs 10 stone (building:: extraction)
         warehouses.ecfg      warehouse:: stone::   capacity:100
-        task_blocks.ecfg     structure:: task_block::  2x1, capacity:100, tile_type:"task_block"
+        task_blocks.ecfg     structure:: task_block::  2x1, capacity:100, tile_type:"task_block",
+                             two deliver tasks with stable ids
         layers.ecfg          layer:: entrance::  100x100, full_flash dirt, scatter stone 20..35,
-                             places a stone warehouse and a 2x1 task_block
+                             places a stone warehouse and a 2x1 task_block (with its tutorial chain)
         art/floor_dirt.png
         art/item_stone.png
         art/ore_stone.png
@@ -859,6 +867,174 @@ the warehouse; when it ends the log says `world: built stone at 9,4` and the dri
 
 ![The target after the sweep](games/mine/docs/images/sys_building_done_en.png)
 
+**Tutorials.** The task block's `subobject:: tutorial::` (docs/GAME_DESIGN.md section 1.59) is a chain of
+small detector scripts. Each tutorial has a stable `id`, a `description`, a detector expression
+(`key` with press/hold/down/release, and/or/xor/not over any number of children, nested; persistent
+nodes latch once true, temporary ones only look at the current frame), an optional judge delay (after
+the root turns true, wait `judge` seconds before deciding — still true advances, now false fails),
+and on failure either `retry:true` (reset and try again) or `on_fail:"<id>"` (branch to another
+tutorial). The layer ticks the chain once per frame from the keyboard state, and the panel at the top
+left of the world view — its position is `ui:: x,y`, a 0–1 screen fraction from the map data —
+shows `TUTORIAL current/total`, what the detector asks for (`PRESS B`, `HOLD W FOR 1s`,
+`ONLY ONE OF: PRESS A / PRESS D` — the interface never says "xor") and the tutorial's description.
+Progress is saved in the `TUTS` chunk and restored by tutorial id; task steps have stable ids too
+(`TASK` v3). The game's own story layer ships three tutorials (`press_b`, `hold_w`,
+`centre_and_zoom`), and the `tutorial_demo` pack under
+`games/mine/tests/data/tutorial_demo/` shows a 16x9 `tutorial_showcase` layer with `warm_up`,
+`hold_space` and `choose_one` (`xor` with a 0.6 s judge and retry).
+
+A second leaf kind watches **builds**: `op:"build"` with a required `content` (the built content name)
+and an optional `kind` (the content kind — needed when one name means two things, as `drill::stone` and
+`warehouse::stone` both do; without it any kind of that name matches). Every layer puts one internal
+`build.completed` listener on its event table, collects what finished into a per-frame batch and hands
+it to the tutorial system inside `tick_tutorials`; the event still fires before the system building is
+replaced by its target, so the layer can name the built kind. A build leaf may write where the block
+went into a named variable (`dump_position:"built_at"`); variables belong to the task block, survive
+tutorial advances, retries and branches, are saved in **TUTS v2** (version 1 saves still load) and are
+restored by name. The UI interpolates `{name}` in the tutorial's localized description with `(x, y)`,
+so the second tutorial of the `build_tutorial_demo` pack under
+`games/mine/tests/data/build_tutorial_demo/` reads `Drill built at (9, 4). Press C to centre the view.`
+after the drill went up on the ore at (9,4). Its first tutorial's requirement is `BUILD STONE` — the
+`tutorial.requirement.build` template over the content's display name.
+
+![The tutorial panel on the game's first layer: TUTORIAL 1/3, PRESS B](docs/images/tutorial_press_en.png)
+
+![A build tutorial before the build: TUTORIAL 1/2, BUILD STONE](docs/images/tutorial_build_en.png)
+
+![The same chain after the build: TUTORIAL 2/2, PRESS C, Drill built at (9, 4)](docs/images/tutorial_build_done.png)
+
+A third leaf tracks a **container**: `op:"container"` names a target variable (`target:"crate_at"` —
+one declared by a `dump_position` somewhere in the block, possibly in a later tutorial), a `track`
+(`"add"` for new stock of an item, `"count"` for the item reaching a count), an `item` (the item
+content name, resolved to its ContentId through the registry when the program is attached) and, for
+`count`, the `count` itself. A container leaf reads the cell the target variable holds and asks the
+layer's probe for the stock of that item in the topmost plot with a container there (plots without a
+container do not hide one below); `count` checks the current stock (`>= count`; persistent latches
+once true, temporary only while it holds), `add` compares the stock with the leaf's own last look,
+taking a fresh baseline on the first look, a new target cell or a reappearing container, so stock
+already present never counts as added. The observation memory is transient and is not saved: after a
+load an `add` leaf takes a new baseline and a `count` leaf checks the current stock at once (`TUTS`
+stays version 2). The requirement reads `ADD STONE TO THE CONTAINER` / `HAVE 5 STONE IN THE
+CONTAINER` (`tutorial.requirement.container.add` / `.count` over the item display name), and the
+variable now serves both the `{name}` description interpolation and the `target` lookup. The
+`container_tutorial_demo` pack under `games/mine/tests/data/container_tutorial_demo/` adds a
+buildable `warehouse::crate` and two 16x9 layers — one where dropping a stone into the built crate
+completes `add_stone`, one where five stone in it complete `hold_five` — both starting from
+`build_crate` (which dumps the crate's position into `crate_at`).
+
+![A container tutorial before the stone is dropped: TUTORIAL 2/2, ADD STONE TO THE CONTAINER, Drop a stone on the crate at (7, 4).](docs/images/tutorial_container_add_en.png)
+
+![The count tutorial before five stone are in: TUTORIAL 2/2, HAVE 5 STONE IN THE CONTAINER, Put 5 stone into the crate at (7, 4).](docs/images/tutorial_container_count_en.png)
+
+A container leaf can also name an **error branch**: optional `on_error:"<tutorial id>"` names another
+tutorial of the same block (either direction; not itself; validated after every tutorial is parsed —
+`on_error must be a string`, `on_error must not be empty`, `on_error '<id>' must name another
+tutorial`, `on_error '<id>' does not name a tutorial`; other operations reject the field as
+`field 'on_error' is not allowed in a '<op>' detector`). It is compiled to the target tutorial's
+index (`TutorialLeaf.on_error`) and adds no requirement text or interface string. A leaf with a
+valid `on_error` target treats any failed read as an error — its `target` variable is unset or not a
+Position, the frame has no probe, or the probe reports no container covering the cell (a plot without
+one, empty cell, off-map, or a container that is gone); a found container is a normal read even
+with `item_id = 0` or stock 0. A read error branches **immediately**: `current` becomes the target
+tutorial, the latched bits, judge countdown, elapsed seconds and container observations are cleared,
+the variables are kept, and `tick` returns `TutorialTick::ReadError = 5` — the rest of the tree, the
+root, the judge and success/failure do not run that frame, the target tutorial starts on the next
+tick, and the error wins over the root, the judge and any other and/or/xor/not child. Several
+`on_error` leaves branch at the first failing leaf in evaluation order. A persistent container leaf
+that already latched still resolves its target and calls the probe every tick when it has a valid
+`on_error` (so a vanished container is seen): a true read keeps the latch without comparing stock
+or updating the add memory, a failed read branches; without `on_error` a latched leaf stops probing
+and a failed read is just false (add memory cleared, no `ReadError`). The layer counts a `ReadError`
+as one event and logs `world: tutorial '<from>' read error; branching to '<to>'`; no new listener or
+trigger is added, and `TUTS` stays version 2 (a read-error branch is an ordinary change of the
+current tutorial, saved by id). The `container_error_tutorial_demo` pack under
+`games/mine/tests/data/container_error_tutorial_demo/` adds a buildable `warehouse::crate` and one
+16x9 `container_error_showcase` layer: `await_crate` (container count 5, `on_error:"build_crate"`,
+its `crate_at` target declared forward by `build_crate`) → `build_crate` (build the crate and dump
+`crate_at`) → `hold_five` (container count 5). On the first frame `await_crate` fails to read its
+unset target, branches to `build_crate` and the panel already shows `TUTORIAL 2/3` / `BUILD crate`;
+after the crate is built at (7,4) the panel reads `TUTORIAL 3/3` / `HAVE 5 STONE IN THE CONTAINER`,
+and dragging five stone drops from the drill into it completes `hold_five` (headless input run:
+read-error line, `built crate at 7,4`, five `STORED item #1 STONE`, `hold_five` and `all tutorials
+completed`). `test_tutorial` had 86 cases / 2142 checks at this step (97 / 2429 once the research detector below is counted); the other counts were unchanged at that step.
+
+![A container tutorial after the read-error branch: TUTORIAL 2/3, BUILD crate, Double-click the stone warehouse, press B, pick the crate in storage and place it on an empty cell.](docs/images/tutorial_container_error_en.png)
+
+A fourth leaf checks **research**: `op:"research"` takes a required `content` (the research node's
+content name) and an optional `kind` (a known kind name; `kind must be a string` / `kind must not be
+empty` / `unknown kind '<v>'`, stored canonical lowercase — kind omitted matches any kind with that
+name) plus the optional `mode` (default persistent, same as the other leaves); any other field is
+`field '<f>' is not allowed in a 'research' detector` — notably there is no `dump_position`, no
+variable and no `on_error` (the read-error branch stays container-only), and the unknown op message
+lists `key, build, container, research, and, or, xor and not`. The leaf is a state check, not an
+event: it asks the app's per-tick `TutorialResearchProbe` (`TutorialInput.research`, filled in the
+app's world-screen update and passed through untouched by the layer's `tick_tutorials`) whether the
+save has researched that content — the callback calls `research_researched(registry, state, content,
+kind)` (`include/mine/research.h`), which reads only the registry and the save's `ResearchState`
+(RSCH): empty kind scans every content kind for a researched content of that name, unknown
+names/kinds and content without a research node are false, and no `ResearchTree` needs to have been
+built, so a loaded save answers before the technology screen was ever opened. A missing probe reads
+false and is never a read error; a persistent research leaf that latches stops asking the probe, a
+temporary one asks every tick, and judge/retry/on_fail and and/or/xor/not work as for any leaf.
+Research done in the technology screen (which pauses the tutorial tick) is seen on the frame Esc
+returns to the world. The requirement reads `RESEARCH STONE WAREHOUSE` / `研究石头仓库` / `研究石頭倉庫`
+for `kind:"warehouse" content:"stone"` (or `RESEARCH STONE` without a kind, the raw name for an
+unknown content) through `tutorial.requirement.research` and the shared content display name
+fallback; `mode` and the probe are not shown, and nothing extra is interpolated. The
+`research_tutorial_demo` pack under `games/mine/tests/data/research_tutorial_demo/` adds one 16x9
+`research_showcase` layer with no new content definitions: a stone warehouse bank holding 50 stone
+and a task block with `study_storage` (`op:"research" content:"stone" kind:"warehouse"`) → `press_c`
+(key C press). With real input: double-click the warehouse at (470,365), press B, click the TECH
+button in the sidebar's top row at (1018,178), press Enter to research the root stone warehouse
+(20 stone, RSCH saved), press Esc — the log shows `world: tutorial 'study_storage' completed` on
+that frame — press B to close the sidebar and the panel reads `TUTORIAL 2/2` / `PRESS C`, then C
+finishes `press_c` and `all tutorials completed`. `test_tutorial` had 97 cases / 2429 checks at
+this step (106 / 2864 once the dialog detector below is counted), `test_research` 15/172 and
+`test_text` 9/523; `TUTS` stays version 2 (research lives in RSCH).
+
+![A research tutorial before researching: TUTORIAL 1/2, RESEARCH STONE WAREHOUSE, Select the stone warehouse, open TECHNOLOGY and research the stone warehouse.](docs/images/tutorial_research_en.png)
+
+![The research tutorial after researching and returning to the world: TUTORIAL 2/2, PRESS C, Press C to centre the view.](docs/images/tutorial_research_done_en.png)
+
+A fifth leaf is a **dialog**, which is not a task: `op:"dialog"` takes only `texts` (a required
+array of 1..16 non-empty strings; `a dialog detector needs texts`, `texts must be an array`,
+`texts needs at least one text`, `at most 16 dialog texts are allowed`,
+`a dialog text must be a string`, `a dialog text must not be empty`; any other field is
+`field '<f>' is not allowed in a 'dialog' detector`) and must be the whole detector of its own
+tutorial (nesting or mixing is refused: `a dialog detector must be the whole detector of its tutorial`). A dialog tutorial may omit `description` (a non-dialog tutorial still requires one),
+accepts no `judge`/`retry`/`on_fail` (`judge is not allowed in a dialog tutorial` etc.), has no
+requirement text (no new requirement key) and shares the eight-leaf budget; the unknown op message
+now lists `key, build, container, research, dialog, and, or, xor and not`. Each preset text is a
+literal or a string-table id, localized with `locale.text` then interpolated like a description
+(`Tutorial::interpolate`). The panel shows the title (accent), the optional description (dim), the
+current preset text (body colour) and, on every page including the last, the blue
+`tutorial.dialog.next` line (`NEXT` / `下一段` / `下一段`, palette RGB 110,180,255); non-dialog
+panels keep the old three-line text layout. Clicking the blue NEXT is the only way to move on:
+`handle_world_input` checks the shared `tutorial_panel_layout` hit box (the line's measured box
+plus a small margin) before the map and sidebar clicks, calls `dialog_advance()` and consumes that
+left press (no selection, drag, placement or map/sidebar click); the same frame's `tick_tutorials`
+then either shows the next text or, after the last text was clicked, advances the tutorial
+(`world: tutorial '<id>' completed`) and switches the panel at once. A dialog leaf reads as
+satisfied only once every preset text is shown; it has no mode, no variables, no read errors and
+no `on_error`; its page is transient and is not in `TUTS` (still version 2: a load shows the first
+text again); there is no keyboard shortcut for NEXT and no avatar, sound or typewriter animation.
+The `dialog_tutorial_demo` pack under `games/mine/tests/data/dialog_tutorial_demo/` adds one 16x9
+`dialog_showcase` layer with no new content definitions: a task block at (7,1) with `welcome` (no
+description; texts "Welcome to the mine.", "Drag drops onto a warehouse to store them.", "Click
+NEXT to continue.") → `press_c` (key C press, "Press C to centre the view."). With real input: the
+initial panel is `TUTORIAL 1/2` / `Welcome to the mine.` / blue NEXT; clicking NEXT at (50,147)
+shows the second text, then "Click NEXT to continue."; the third click (last page) logs `world:
+tutorial 'welcome' completed` on the same frame and the panel becomes `TUTORIAL 2/2` / `PRESS C` /
+`Press C to centre the view.`; C logs `world: tutorial 'press_c' completed` and `world: all
+tutorials completed`. `test_tutorial` now has 106 cases / 2864 checks and `test_text` 9/525;
+`test_content_runtime` stays 12/425.
+
+![A dialog tutorial on its first text: TUTORIAL 1/2, Welcome to the mine., and a blue NEXT.](docs/images/tutorial_dialog_en.png)
+
+![The dialog tutorial after one NEXT click: TUTORIAL 1/2, Drag drops onto a warehouse to store them., and a blue NEXT.](docs/images/tutorial_dialog_second_en.png)
+
+![The tutorial after the last dialog text was clicked: TUTORIAL 2/2, PRESS C, Press C to centre the view.](docs/images/tutorial_dialog_done_en.png)
+
 Everything else under the entry belongs to the designer. A field the engine reads and cannot read is
 refused with the file named rather than ignored, and content the registry does not have builds the
 layer anyway and says so on screen — once, not once per cell. Endless mode still derives its layers
@@ -1043,8 +1219,8 @@ others record the last run before the split. No result here is estimated.
 
 | Preset | Result |
 |---|---|
-| `mine-debug` | 48/48 tests green (run in this checkout) |
-| `mine-release` | 48/48 tests green (run in this checkout) |
+| `mine-debug` | 49/49 tests green (run in this checkout) |
+| `mine-release` | 49/49 tests green (run in this checkout) |
 | `mine-asan` (Address + UB sanitizers) | not re-run after the build trees were split |
 | `mine-tsan` (ThreadSanitizer) | not re-run after the build trees were split |
 | `no-renderer` | 14/14 tests green (run in this checkout) |

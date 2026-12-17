@@ -1,0 +1,16 @@
+# 教程 dialog 检测器（第五种检测器：不是任务，按预设顺序显示提示文本，点击蓝色 NEXT 显示下一段，
+# 显示完成后进入下一阶段教程；docs/GAME_DESIGN.md §1.64）的演示/冒烟内容包。
+#
+# 不新增任何内容定义，只用本体已有的任务方块与地板。它给故事**加一层**（排在游戏本体 layer::
+# entrance:: 之后 → index 1，故事共 2 层）：dialog_showcase，16x9、三层瓦片层、泥地地板：
+#   层 2 (7,1) 2x1 任务方块（占 (7,1)-(8,1)），挂两条教程：
+#     welcome：op:"dialog"，不写 description，texts 三段（Welcome to the mine. / Drag drops onto a
+#       warehouse to store them. / Click NEXT to continue.）；每段都显示蓝色 NEXT，点一次显示下一段，
+#       点完第三段后再点一次 NEXT 的同帧推进到 press_c；
+#     press_c：op:"key" key:"C" trigger:"press"——按 C 完成整条链。
+#
+# 用法：--content games/mine/tests/data/dialog_tutorial_demo --world story --world-view 1 --mine-layer 1
+# 流程：起层 TUTORIAL 1/2、第一段文字、蓝色 NEXT；点三次 NEXT 后 press_c 面板出现；按 C 完成。
+id:"dialog_tutorial_demo"
+name:"Dialog tutorial demo"
+version:"0.1"

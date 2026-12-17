@@ -98,14 +98,6 @@ struct Fixture {
     /// A 2x1 task block: structure:: in the registry, the built-in "task_block" tile type for its
     /// components, and the footprint and capacity its entry declares (docs/GAME_DESIGN.md section 1.51).
     ContentId add_task_block(std::string_view name, usize capacity) {
-        const ContentId id = registry.register_content(ContentKind::Structure, name);
-        TileDefinition definition;
-        definition.kind = ContentKind::Structure;
-        definition.name = std::string(name);
-        definition.tile_type = "task_block";
-        definition.capacity = capacity;
-        definition.width = 2;
-        definition.height = 1;
         TaskSpec first;
         first.name = "first_delivery";
         first.type = TaskType::Deliver;
@@ -116,7 +108,21 @@ struct Fixture {
         second.type = TaskType::Deliver;
         second.item = "stone";
         second.count = 25;
-        definition.tasks = {first, second};
+        return add_task_block_with(name, capacity, {first, second});
+    }
+
+    /// The same task block with the chain the caller names: what the content-change tests vary while
+    /// every other entry stays the one build_scene() registered.
+    ContentId add_task_block_with(std::string_view name, usize capacity, std::vector<TaskSpec> tasks) {
+        const ContentId id = registry.register_content(ContentKind::Structure, name);
+        TileDefinition definition;
+        definition.kind = ContentKind::Structure;
+        definition.name = std::string(name);
+        definition.tile_type = "task_block";
+        definition.capacity = capacity;
+        definition.width = 2;
+        definition.height = 1;
+        definition.tasks = std::move(tasks);
         definitions.add(std::move(definition));
         return id;
     }
@@ -1118,8 +1124,9 @@ T2D_TEST(a_task_chunk_that_does_not_fit_the_plots_is_refused) {
             for (const auto& [plot, completed] : records) {
                 writer.write_u32(plot);
                 writer.write_u32(completed);
-                writer.write_f32(0.0f); // held
-                writer.write_u32(0u);   // no window
+                writer.write_string(""); // no current-step id: the count is kept as saved
+                writer.write_f32(0.0f);   // held
+                writer.write_u32(0u);     // no window
             }
             chunk.payload = writer.finish();
             chunk.version = kTasksChunkVersion;
@@ -1143,9 +1150,10 @@ T2D_TEST(a_task_chunk_that_does_not_fit_the_plots_is_refused) {
     {
         t2d::save::File broken = *decoded;
         for (t2d::save::Chunk& chunk : broken.chunks) {
-            if (chunk.id == game_save_chunk::kTasks) chunk.version = 3;
+            if (chunk.id == game_save_chunk::kTasks) chunk.version = 4;
         }
-        refuses(broken, "TASK chunk is at version 3");
+        refuses(broken, "TASK chunk is at version 4");
+        refuses(broken, "reads versions 1, 2 and 3");
     }
     // A count past the chain is not a refusal: the content changed, so it is clamped and said so.
     {
@@ -1292,11 +1300,13 @@ T2D_TEST(a_task_chunk_with_bad_live_state_is_refused) {
         }
         return file;
     };
-    // One record: plot, completed, held, entries, then the window's (remaining, amount) pairs.
+    // One record: plot, completed, the current-step id (empty here), held, entries, then the window's
+    // (remaining, amount) pairs.
     const auto record = [&](t2d::save::Writer& writer, t2d::f32 held, t2d::u32 entries,
                             const std::vector<std::pair<t2d::f32, t2d::u32>>& window) {
         writer.write_u32(block);
         writer.write_u32(0);
+        writer.write_string("");
         writer.write_f32(held);
         writer.write_u32(entries);
         for (const auto& [remaining, amount] : window) {
@@ -1360,6 +1370,7 @@ T2D_TEST(a_task_chunk_with_bad_live_state_is_refused) {
         writer.write_u32(1);
         writer.write_u32(0);
         writer.write_u32(0);
+        writer.write_string("");
         writer.write_f32(0.0f);
         writer.write_u32(0);
         refuses(with_payload(good, writer.finish()), "has no tasks");
@@ -1382,12 +1393,25 @@ T2D_TEST(a_task_chunk_with_bad_live_state_is_refused) {
         t2d::save::Writer writer;
         writer.write_u32(1);
         record(writer, 0.0f, 0u, {});
-        refuses(with_payload(good, writer.finish(), 3), "version 3");
+        refuses(with_payload(good, writer.finish(), 4), "version 4");
+    }
+    {
+        // A version 3 record whose id is longer than a task id may be: the reader stops at the field's
+        // own bound (docs/SAVE.md).
+        t2d::save::Writer writer;
+        writer.write_u32(1);
+        writer.write_u32(block);
+        writer.write_u32(0);
+        writer.write_string(std::string(static_cast<usize>(kMaxTaskIdBytes) + 1, 'x'));
+        writer.write_f32(0.0f);
+        writer.write_u32(0u);
+        refuses(with_payload(good, writer.finish()), "TASK record cannot be read");
     }
 }
 
 T2D_TEST(a_deliver_task_block_round_trips_without_a_window) {
-    // A pure deliver chain writes TASK v2 with held 0 and no entries; the round trip is what it was.
+    // A pure deliver chain writes TASK v3 with its current step's id, held 0 and no entries; the round
+    // trip is what it was.
     Fixture content;
     const std::optional<BuiltScene> scene = build_scene(content);
     T2D_REQUIRE(scene.has_value());
@@ -1395,8 +1419,9 @@ T2D_TEST(a_deliver_task_block_round_trips_without_a_window) {
     const t2d::save::Chunk* task_chunk = file.find(game_save_chunk::kTasks);
     T2D_REQUIRE(task_chunk != nullptr);
     T2D_CHECK_EQ(task_chunk->version, kTasksChunkVersion);
-    // count + plot + completed + held + entries: one record, no window.
-    T2D_CHECK_EQ(task_chunk->payload.size(), sizeof(t2d::u32) * 5u);
+    // count + plot + completed + id (u16 length + bytes) + held + entries: one record, no window.
+    T2D_CHECK_EQ(task_chunk->payload.size(), sizeof(t2d::u32) * 5u + sizeof(t2d::u16) +
+                                                   std::string_view("first_delivery").size());
 
     GameLoadReport report;
     const std::optional<GameSaveData> loaded =
@@ -1409,6 +1434,261 @@ T2D_TEST(a_deliver_task_block_round_trips_without_a_window) {
     T2D_CHECK_EQ(task_block->task().held(), 0.0f);
     T2D_CHECK_EQ(task_block->task().window_progress(0.0f), 0u);
     T2D_CHECK_EQ(task_block->container().count_of(ContentKind::Item, scene->stone), 5u);
+}
+
+namespace {
+
+/// A deliver step with a stable id: what the content-change tests write into the remote content.
+TaskSpec deliver_step(std::string name, std::string id, usize count) {
+    TaskSpec spec;
+    spec.name = std::move(name);
+    spec.id = std::move(id);
+    spec.type = TaskType::Deliver;
+    spec.item = "stone";
+    spec.count = count;
+    return spec;
+}
+
+/// The same content entries build_scene() registers - same kinds and names - with the task chain the
+/// caller names: the content change a load has to survive (docs/SAVE.md).
+[[nodiscard]] std::unique_ptr<Fixture> remote_content(std::vector<TaskSpec> tasks) {
+    auto remote = std::make_unique<Fixture>();
+    (void)remote->add_item("stone");
+    (void)remote->add_warehouse("bin", 100, true, true);
+    (void)remote->add_drill("rig", 1.0f);
+    (void)remote->add_task_block_with("task_block", 100, std::move(tasks));
+    (void)remote->add_floor("dirt");
+    (void)remote->add_ore("stone", 1.0f, "stone");
+    return remote;
+}
+
+} // namespace
+
+T2D_TEST(the_task_chunk_names_the_current_step_by_its_stable_id) {
+    // TASK v3 carries the current step's stable id after the completed count (docs/SAVE.md): the
+    // fixture's steps have no explicit id, so their entry names are the ids.
+    Fixture content;
+    const std::optional<BuiltScene> scene = build_scene(content);
+    T2D_REQUIRE(scene.has_value());
+    Tile* block = scene->world.layer().plots()[scene->task_index].get();
+    T2D_REQUIRE(block != nullptr);
+    // Five more stone complete the first deliver step, so the block now waits on the second.
+    block->container().add(ContentKind::Item, scene->stone, 5);
+    T2D_CHECK_EQ(block->run_tasks(), 1u);
+    T2D_CHECK_EQ(block->task().current(), 1u);
+
+    const t2d::save::File file = make_test_save(*scene, content, test_session());
+    const t2d::save::Chunk* task_chunk = file.find(game_save_chunk::kTasks);
+    T2D_REQUIRE(task_chunk != nullptr);
+    T2D_CHECK_EQ(task_chunk->version, kTasksChunkVersion);
+    t2d::save::Reader reader(task_chunk->payload);
+    t2d::u32 count = 0;
+    t2d::u32 plot = 0;
+    t2d::u32 completed = 0;
+    std::string current_id;
+    T2D_REQUIRE(reader.read_u32(count));
+    T2D_REQUIRE(reader.read_u32(plot));
+    T2D_REQUIRE(reader.read_u32(completed));
+    T2D_REQUIRE(reader.read_string(current_id, kMaxTaskIdBytes));
+    T2D_CHECK_EQ(count, 1u);
+    T2D_CHECK_EQ(plot, static_cast<t2d::u32>(scene->task_index));
+    T2D_CHECK_EQ(completed, 1u);
+    T2D_CHECK_EQ(current_id, std::string("second_delivery"));
+    t2d::f32 held = 0.0f;
+    t2d::u32 entries = 1;
+    T2D_REQUIRE(reader.read_f32(held));
+    T2D_REQUIRE(reader.read_u32(entries));
+    T2D_CHECK_EQ(held, 0.0f);
+    T2D_CHECK_EQ(entries, 0u);
+    T2D_CHECK(reader.empty());
+
+    // The same content comes back on the same step, with the first step's ten stone consumed.
+    GameLoadReport report;
+    const std::optional<GameSaveData> loaded =
+        load_game_save(file, content.registry, content.definitions, &report);
+    T2D_REQUIRE(loaded.has_value());
+    T2D_CHECK(report.ok);
+    T2D_CHECK(report.warnings.empty());
+    const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+    T2D_REQUIRE(restored != nullptr);
+    T2D_CHECK_EQ(restored->task().current(), 1u);
+    T2D_CHECK_EQ(restored->container().count_of(ContentKind::Item, scene->stone), 0u);
+}
+
+T2D_TEST(a_saved_task_step_is_found_by_id_after_the_content_changes) {
+    // The saved step is looked up by its stable id, not by its old index: reordering the content's
+    // tasks, or putting new ones before it, resumes the player on the same step. A version 2 save has
+    // no id and keeps loading by its saved index (docs/SAVE.md).
+    Fixture content;
+    const std::optional<BuiltScene> scene = build_scene(content);
+    T2D_REQUIRE(scene.has_value());
+    Tile* block = scene->world.layer().plots()[scene->task_index].get();
+    T2D_REQUIRE(block != nullptr);
+    block->container().add(ContentKind::Item, scene->stone, 5); // 5 + the 5 the scene gave = 10
+    T2D_CHECK_EQ(block->run_tasks(), 1u);
+    T2D_CHECK_EQ(block->task().current(), 1u);
+    const t2d::save::File file = make_test_save(*scene, content, test_session());
+
+    // Reordered: the saved step "second_delivery" is now first.
+    {
+        const std::unique_ptr<Fixture> remote = remote_content(
+            {deliver_step("second_delivery", "second_delivery", 25),
+             deliver_step("first_delivery", "first_delivery", 10)});
+        GameLoadReport report;
+        const std::optional<GameSaveData> loaded =
+            load_game_save(file, remote->registry, remote->definitions, &report);
+        T2D_REQUIRE(loaded.has_value());
+        T2D_CHECK(report.ok);
+        T2D_CHECK(report.warnings.empty());
+        const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+        T2D_REQUIRE(restored != nullptr);
+        T2D_CHECK_EQ(restored->task().count(), 2u);
+        T2D_CHECK_EQ(restored->task().current(), 0u);
+        const std::optional<TaskStepView> step = restored->task().step(0);
+        T2D_REQUIRE(step.has_value());
+        T2D_CHECK_EQ(step->count, 25u);
+        T2D_CHECK_EQ(restored->container().count_of(ContentKind::Item, scene->stone), 0u);
+    }
+    // A new task put before it: "second_delivery" is now index 2.
+    {
+        const std::unique_ptr<Fixture> remote = remote_content(
+            {deliver_step("warmup", "warmup", 1), deliver_step("first_delivery", "first_delivery", 10),
+             deliver_step("second_delivery", "second_delivery", 25)});
+        GameLoadReport report;
+        const std::optional<GameSaveData> loaded =
+            load_game_save(file, remote->registry, remote->definitions, &report);
+        T2D_REQUIRE(loaded.has_value());
+        T2D_CHECK(report.ok);
+        T2D_CHECK(report.warnings.empty());
+        const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+        T2D_REQUIRE(restored != nullptr);
+        T2D_CHECK_EQ(restored->task().current(), 2u);
+        const std::optional<TaskStepView> step = restored->task().step(2);
+        T2D_REQUIRE(step.has_value());
+        T2D_CHECK_EQ(step->count, 25u);
+    }
+    // The id is gone: fall back to the saved count with a warning that names the id and the step it
+    // resumed at; the container and window state are restored as before.
+    {
+        const std::unique_ptr<Fixture> remote = remote_content(
+            {deliver_step("first_delivery", "first_delivery", 10),
+             deliver_step("second_delivery", "second_delivery_v2", 25)});
+        GameLoadReport report;
+        const std::optional<GameSaveData> loaded =
+            load_game_save(file, remote->registry, remote->definitions, &report);
+        T2D_REQUIRE(loaded.has_value());
+        T2D_CHECK(report.ok);
+        T2D_REQUIRE(report.warnings.size() == 1u);
+        T2D_CHECK_MSG(report.warnings[0].find("second_delivery") != std::string::npos &&
+                          report.warnings[0].find("resuming at step 1") != std::string::npos,
+                      "warning: {}", report.warnings[0]);
+        const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+        T2D_REQUIRE(restored != nullptr);
+        T2D_CHECK_EQ(restored->task().current(), 1u);
+        T2D_CHECK_EQ(restored->container().count_of(ContentKind::Item, scene->stone), 0u);
+    }
+    // A version 2 save has no id: it loads by the saved index, even with the content reordered.
+    {
+        t2d::save::File old = file;
+        for (t2d::save::Chunk& chunk : old.chunks) {
+            if (chunk.id != game_save_chunk::kTasks) continue;
+            t2d::save::Writer writer;
+            writer.write_u32(1);
+            writer.write_u32(static_cast<t2d::u32>(scene->task_index));
+            writer.write_u32(1);
+            writer.write_f32(0.0f); // held
+            writer.write_u32(0);    // no window
+            chunk.payload = writer.finish();
+            chunk.version = 2;
+        }
+        const std::unique_ptr<Fixture> remote = remote_content(
+            {deliver_step("second_delivery", "second_delivery", 25),
+             deliver_step("first_delivery", "first_delivery", 10)});
+        GameLoadReport report;
+        const std::optional<GameSaveData> loaded =
+            load_game_save(old, remote->registry, remote->definitions, &report);
+        T2D_REQUIRE(loaded.has_value());
+        T2D_CHECK(report.ok);
+        T2D_CHECK(report.warnings.empty());
+        const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+        T2D_REQUIRE(restored != nullptr);
+        T2D_CHECK_EQ(restored->task().current(), 1u); // the saved index, not the saved step
+        const std::optional<TaskStepView> step = restored->task().step(1);
+        T2D_REQUIRE(step.has_value());
+        T2D_CHECK_EQ(step->count, 10u);
+    }
+}
+
+T2D_TEST(a_completed_task_chain_resumes_at_the_new_step_when_content_grows) {
+    // A chain that was complete saves an empty id and the count it reached: new tasks after that count
+    // start from the new step, and a chain the content shortened clamps with the old warning.
+    Fixture content;
+    const std::optional<BuiltScene> scene = build_scene(content);
+    T2D_REQUIRE(scene.has_value());
+    Tile* block = scene->world.layer().plots()[scene->task_index].get();
+    T2D_REQUIRE(block != nullptr);
+    block->container().add(ContentKind::Item, scene->stone, 30); // 5 + 30 = 35: both steps done
+    T2D_CHECK_EQ(block->run_tasks(), 2u);
+    T2D_CHECK(block->task().complete());
+    T2D_CHECK_EQ(block->container().count_of(ContentKind::Item, scene->stone), 0u);
+    const t2d::save::File file = make_test_save(*scene, content, test_session());
+    {
+        const t2d::save::Chunk* task_chunk = file.find(game_save_chunk::kTasks);
+        T2D_REQUIRE(task_chunk != nullptr);
+        t2d::save::Reader reader(task_chunk->payload);
+        t2d::u32 count = 0;
+        t2d::u32 plot = 0;
+        t2d::u32 completed = 0;
+        std::string id;
+        T2D_REQUIRE(reader.read_u32(count));
+        T2D_REQUIRE(reader.read_u32(plot));
+        T2D_REQUIRE(reader.read_u32(completed));
+        T2D_REQUIRE(reader.read_string(id, kMaxTaskIdBytes));
+        T2D_CHECK_EQ(completed, 2u);
+        T2D_CHECK(id.empty()); // nothing current: no step is named
+        t2d::f32 held = 0.0f;
+        t2d::u32 entries = 1;
+        T2D_REQUIRE(reader.read_f32(held));
+        T2D_REQUIRE(reader.read_u32(entries));
+        T2D_CHECK_EQ(held, 0.0f);
+        T2D_CHECK_EQ(entries, 0u);
+    }
+    // Content grew by one task: the chain resumes at the new third step, with no warning.
+    {
+        const std::unique_ptr<Fixture> remote = remote_content(
+            {deliver_step("first_delivery", "first_delivery", 10),
+             deliver_step("second_delivery", "second_delivery", 25),
+             deliver_step("third_delivery", "third_delivery", 5)});
+        GameLoadReport report;
+        const std::optional<GameSaveData> loaded =
+            load_game_save(file, remote->registry, remote->definitions, &report);
+        T2D_REQUIRE(loaded.has_value());
+        T2D_CHECK(report.ok);
+        T2D_CHECK(report.warnings.empty());
+        const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+        T2D_REQUIRE(restored != nullptr);
+        T2D_CHECK_EQ(restored->task().count(), 3u);
+        T2D_CHECK_EQ(restored->task().current(), 2u);
+        const std::optional<TaskStepView> step = restored->task().step(2);
+        T2D_REQUIRE(step.has_value());
+        T2D_CHECK_EQ(step->count, 5u);
+    }
+    // Content shortened to one task: the saved count is clamped to the chain and said so.
+    {
+        const std::unique_ptr<Fixture> remote =
+            remote_content({deliver_step("first_delivery", "first_delivery", 10)});
+        GameLoadReport report;
+        const std::optional<GameSaveData> loaded =
+            load_game_save(file, remote->registry, remote->definitions, &report);
+        T2D_REQUIRE(loaded.has_value());
+        T2D_CHECK(report.ok);
+        T2D_REQUIRE(report.warnings.size() == 1u);
+        T2D_CHECK(report.warnings[0].find("clamped") != std::string::npos);
+        const Tile* restored = loaded->world->layer().plots()[scene->task_index].get();
+        T2D_REQUIRE(restored != nullptr);
+        T2D_CHECK_EQ(restored->task().current(), 1u);
+        T2D_CHECK(restored->task().complete());
+    }
 }
 
 T2D_TEST_MAIN

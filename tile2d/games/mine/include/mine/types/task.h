@@ -48,10 +48,17 @@ static_assert(static_cast<t2d::u8>(TaskType::Rate) == runtime::content::kTaskTyp
     return std::nullopt;
 }
 
+/// How long a task's stable id may be, in bytes (types/task.h, docs/SAVE.md).
+inline constexpr t2d::usize kMaxTaskIdBytes = 128;
+
 /// One task as the designer wrote it ("tasks::" entry). The name is the entry's key: for reports and
 /// logs, never for UI text - the panel says what the type says (docs/TEXT.md).
 struct TaskSpec {
     std::string name;
+    /// The stable id this step is known by in a save (TASK chunk), so a load finds the step again after
+    /// the content's tasks were reordered or new ones were added before it. Empty when the entry does not
+    /// say: the name is then the id, which is what every task written before ids existed meant.
+    std::string id;
     TaskType type = TaskType::Deliver;
     std::string item; ///< the item content name the step asks for
     t2d::usize count = 0; ///< deliver: how many; rate: how many the window needs
@@ -63,6 +70,11 @@ struct TaskSpec {
     /// does not say, which keeps "satisfied now is done now").
     t2d::f32 hold = 0.0f;
 };
+
+/// The id a task is saved and looked up by: its own stable id when it has one, its entry name otherwise.
+[[nodiscard]] inline const std::string& task_id(const TaskSpec& spec) {
+    return spec.id.empty() ? spec.name : spec.id;
+}
 
 /// One step as the runtime holds it: what to deliver, by kind and id in the running registry.
 struct TaskStepView {

@@ -1,0 +1,19 @@
+# 教程 container 检测器读取错误分支（on_error）的演示/冒烟内容包（docs/GAME_DESIGN.md §1.62）。
+#
+# 它给故事**加一层**（排在游戏本体 layer:: entrance:: 之后 → index 1）：container_error_showcase，16x9、
+# 三层瓦片层、泥地地板：层 2 (5,4) 石头仓库装 10 石（选中付建造费）、层 1 (9,4) 石头矿、层 2 (9,4)
+# 石头钻头（直接放在矿上，每秒产一块石头掉落物）、层 2 (7,1) 2x1 任务方块，挂三条教程：
+#   await_crate：op:"container" target:"crate_at" track:"count" item:"stone" count:5 on_error:"build_crate"
+#     （crate_at 由后面的 build_crate 前向声明；起层时变量未设置 → 读取错误 → 立即分支到 build_crate）
+#   build_crate：op:"build" 监听建成的仓库 crate（kind warehouse），把位置存进变量 crate_at
+#   hold_five ：op:"container" target:"crate_at" track:"count" item:"stone" count:5（crate 有 5 石）
+# 内容新增一个可建造的仓库 warehouse:: crate（2 石、1 秒、storage 分类、新存档默认解锁），贴图
+# art/crate.png 从本体的石头仓库图复制而来；其余内容点本体已有的。不进游戏本体；独立于 container_tutorial_demo。
+#
+# 用法：--content games/mine/tests/data/container_error_tutorial_demo --world story --world-view 1 --mine-layer 1
+# 流程：起层第一帧日志 world: tutorial 'await_crate' read error; branching to 'build_crate'，面板直接
+# TUTORIAL 2/3 BUILD crate；双击 (5,4) 仓库 → 按 B → STORAGE 里选 crate → 点空地（如 (7,4)）建造 →
+# 面板 TUTORIAL 3/3 HAVE 5 STONE IN THE CONTAINER；把钻头产出的 5 块石头拖进 crate → hold_five 完成。
+id:"container_error_tutorial_demo"
+name:"Container error tutorial demo"
+version:"0.1"

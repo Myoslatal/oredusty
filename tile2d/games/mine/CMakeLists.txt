@@ -28,6 +28,7 @@ add_library(mine_core STATIC
     src/save_library.cpp
     src/save_list.cpp
     src/text_input.cpp
+    src/tutorial.cpp
     src/types/click.cpp
     src/types/container.cpp
     src/build_cost.cpp
@@ -109,6 +110,7 @@ set(MINE_TABLE_SOURCES
     src/save_library.cpp
     src/save_list.cpp
     src/text_input.cpp
+    src/tutorial.cpp
     src/types/click.cpp
     src/types/container.cpp
     src/build_cost.cpp

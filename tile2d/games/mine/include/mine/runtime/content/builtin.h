@@ -1,8 +1,8 @@
-// Mine - the built-in content: the eight component tables and the six tile types the mine itself is
+// Mine - the built-in content: the nine component tables and the six tile types the mine itself is
 // made of, plus the one operation that needs more than one component of the same object.
 //
 // Registration is one call. It is not part of the runtime core because it is content: a game or a mod
-// picks what it wants registered, and a dedicated server registers the same eight components without a
+// picks what it wants registered, and a dedicated server registers the same nine components without a
 // renderer. What the tile types mean (which components a floor, an ore, a warehouse, a drill, a task
 // block or the system building has) is written down in builtin.cpp beside their descriptors.
 #pragma once
@@ -32,6 +32,7 @@ extern const PreviewFunctions kPreviewFunctions;
 extern const SysBuildingFunctions kSysBuildingFunctions;
 extern const DrillFunctions kDrillFunctions;
 extern const TaskFunctions kTaskFunctions;
+extern const TutorialFunctions kTutorialFunctions;
 
 /// The opaque table a built-in tile type carries. A tile type has one table, not one per interface; this
 /// is the minimal one: it names the role the layer owning tiles asked for.
@@ -51,7 +52,7 @@ static_assert(std::is_standard_layout_v<BuiltinTileFunctions>, "the tile table m
 static_assert(std::is_trivially_copyable_v<BuiltinTileFunctions>, "the tile table must stay C compatible");
 static_assert(!std::is_polymorphic_v<BuiltinTileFunctions>, "the runtime must not need RTTI or a vtable");
 
-/// Registers the eight built-in components and the six built-in tile types, in that order, skipping
+/// Registers the nine built-in components and the six built-in tile types, in that order, skipping
 /// nothing on failure so a caller sees every problem. Returns true when everything registered. Each
 /// refusal is appended to \p errors when it is not null (the vector is not cleared first).
 [[nodiscard]] bool register_builtin_content(ComponentRegistry& components, TileTypeRegistry& tile_types,

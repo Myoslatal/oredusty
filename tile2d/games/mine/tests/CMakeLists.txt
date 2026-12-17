@@ -11,7 +11,7 @@ target_link_libraries(test_registry PRIVATE mine_core)
 t2d_add_test(test_component_runtime test_component_runtime.cpp)
 target_link_libraries(test_component_runtime PRIVATE mine_core)
 
-# The built-in content runtime: the eight component tables and the five built-in tile types. Still
+# The built-in content runtime: the nine component tables and the six built-in tile types. Still
 # independent of the old Tile/Tile classes and the app.
 t2d_add_test(test_content_runtime test_content_runtime.cpp)
 target_link_libraries(test_content_runtime PRIVATE mine_core)
@@ -208,6 +208,11 @@ target_link_libraries(test_save_list PRIVATE mine_core)
 # during a fire (docs/GAME_DESIGN.md section 1.57).
 t2d_add_test(test_events test_events.cpp)
 target_link_libraries(test_events PRIVATE mine_core)
+
+# The tutorial: its detector expression (and/or/xor/not over key leaves), persistent and temporary
+# nodes, the judge delay with retry/on_fail, and the requirement text (docs/GAME_DESIGN.md section 1.59).
+t2d_add_test(test_tutorial test_tutorial.cpp)
+target_link_libraries(test_tutorial PRIVATE mine_core)
 
 # Two presses on one cell are one gesture: the double click a selection is made of.
 t2d_add_test(test_double_click test_double_click.cpp)

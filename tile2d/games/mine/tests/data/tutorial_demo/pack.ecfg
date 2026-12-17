@@ -1,0 +1,10 @@
+# 教程演示内容包：左上角教程面板与主系统的截图/冒烟用（docs/GAME_DESIGN.md §1.59）。
+#
+# 它只给故事**加一层** tutorial_showcase（排在游戏本体 layer:: entrance:: 之后 → 第 2 层，index 1），
+# 内容全部点本体已有的：地板 dirt 与 structure:: task_block。加层是内容包能做的事（docs/MODS.md），
+# 所以这个包不注册任何新内容，也不进游戏本体；它只用于教程面板的截图与无头真输入冒烟。
+#
+# 用法：--content games/mine/tests/data/tutorial_demo --world story --world-view 1 --mine-layer 1。
+id:"tutorial_demo"
+name:"Tutorial demo"
+version:"0.1"

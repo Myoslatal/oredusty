@@ -123,6 +123,96 @@ Content with no entry in the table keeps showing its id — that is why the fixt
 ![A warehouse panel: the title and every row are named](../games/mine/docs/images/world_warehouse_panel_zh_hans.png)
 ![The content list in Simplified Chinese: floor #1 泥地, item #1 石头, layer #1 入口, ore #1 石头, warehouse #1 石头仓库](../games/mine/docs/images/content_names_zh_hans.png)
 
+### Tutorial strings
+
+A tutorial panel has three lines (docs/GAME_DESIGN.md section 1.59): `tutorial.title` with the
+tutorial's 1-based position and the chain's total, the requirement the tutorial component generates
+from the **current detector expression**, and the tutorial's `description` — a locale id (looked up
+with `locale.text()`, so a table entry is translated and a literal string is shown as written). The
+requirement templates:
+
+| id | en | zh-Hans | zh-Hant | placeholders |
+|---|---|---|---|---|
+| `tutorial.title` | `TUTORIAL {}/{}` | `新手教程 {}/{}` | `新手教學 {}/{}` | current (1-based), total |
+| `tutorial.requirement.press` | `PRESS {}` | `按下 {}` | `按下 {}` | key name |
+| `tutorial.requirement.hold` | `HOLD {} FOR {}s` | `长按 {} {} 秒` | `長按 {} {} 秒` | key name, seconds (`std::format("{}", time)`) |
+| `tutorial.requirement.down` | `HOLD {}` | `按住 {}` | `按住 {}` | key name |
+| `tutorial.requirement.release` | `RELEASE {}` | `松开 {}` | `鬆開 {}` | key name |
+| `tutorial.requirement.and` | `{} AND {}` | `{} 且 {}` | `{} 且 {}` | left child, right child (left fold for more) |
+| `tutorial.requirement.or` | `{} OR {}` | `{} 或 {}` | `{} 或 {}` | left child, right child (left fold for more) |
+| `tutorial.requirement.xor` | `ONLY ONE OF: {}` | `只完成其中一个：{}` | `只完成其中一個：{}` | every child joined with `" / "` |
+| `tutorial.requirement.not` | `NOT {}` | `非 {}` | `非 {}` | child |
+| `tutorial.requirement.build` | `BUILD {}` | `建造 {}` | `建造 {}` | content display name |
+| `tutorial.requirement.container.add` | `ADD {} TO THE CONTAINER` | `把{}放进容器` | `把{}放進容器` | item display name |
+| `tutorial.requirement.container.count` | `HAVE {} {} IN THE CONTAINER` | `容器中有 {} 个{}` | `容器中有 {} 個{}` | count (`std::format("{}", count)`), item display name |
+| `tutorial.requirement.research` | `RESEARCH {}` | `研究{}` | `研究{}` | content display name |
+| `tutorial.dialog.next` | `NEXT` | `下一段` | `下一段` | no argument: the dialog panel's blue clickable next-text line |
+
+* Key names in the templates are the canonical key names (`A`..`Z`, `0`..`9`, `Space`, `Enter`,
+  `LeftShift`, `Equal`, …; docs/MODS.md). A composite child is wrapped in parentheses `(…)` when it
+  is not the root expression, so `and(W, or(A, B))` reads `PRESS W AND (PRESS A OR PRESS B)`; the root
+  is never wrapped.
+* **The interface never says "xor"/"XOR"/"异或"**: a detector that is true only for exactly one child
+  is written as what the player has to do — `只完成其中一个：按下 A / 按下 D` / `ONLY ONE OF: PRESS A / PRESS
+  D` (the designer's wording rule, docs/GAME_DESIGN.md section 1.59 d). `test_tutorial` generates every
+  requirement text in all three languages and asserts none contains `XOR`, `xor`, `异或` or `異或`.
+* A build detector names the built thing by its **content display name**: `content.name.<kind>.<content>`
+  (only when the detector names a kind), then `content.name.<content>`, then the content name as
+  written; `kind:"drill" content:"stone"` reads `BUILD STONE` / `建造 石头` (there is no
+  `content.name.drill.stone`), `kind:"warehouse" content:"stone"` reads `BUILD STONE WAREHOUSE` /
+  `建造 石头仓库`, and an unknown content reads `BUILD bench`. The requirement never shows a variable
+  name or a `{placeholder}` (docs/GAME_DESIGN.md section 1.60 ①).
+* A container detector names its **item** the same way: `content.name.item.<item>` (only for
+  `item`), then `content.name.<item>`, then the item name as written — `stone` reads `STONE` /
+  `石头` / `石頭`. `track:"add"` reads `ADD STONE TO THE CONTAINER` / `把石头放进容器` / `把石頭放進容器`
+  (there is no `content.name.item.stone`); `track:"count"` with `count:5` reads `HAVE 5 STONE IN THE
+  CONTAINER` / `容器中有 5 个石头` / `容器中有 5 個石頭`, with the count first and the item second; an
+  unknown item reads `ADD bench TO THE CONTAINER`. A container requirement never shows the `target`
+  variable name or a `{placeholder}` either (docs/GAME_DESIGN.md section 1.61 ①). `on_error` (a
+  container leaf's read-error branch, section 1.62) adds no interface string and no requirement
+  template: it only decides which tutorial runs (and the layer's `world: tutorial '<from>' read
+  error; branching to '<to>'` log line), and it is never shown in the panel or the requirement.
+* A research detector names the **content being researched** with the same display name rule as a
+  build detector: `content.name.<kind>.<content>` (only when the detector names a kind), then
+  `content.name.<content>`, then the content name as written — `kind:"warehouse" content:"stone"`
+  reads `RESEARCH STONE WAREHOUSE` / `研究石头仓库` / `研究石頭倉庫`, `content:"stone"` alone reads
+  `RESEARCH STONE` / `研究石头` / `研究石頭`, and an unknown `bench` reads `RESEARCH bench` /
+  `研究bench` / `研究bench`. The requirement never shows the detector's `mode`, the research probe
+  or an extra message, never interpolates, and adds no strings beyond `tutorial.requirement.research`
+  (docs/GAME_DESIGN.md section 1.63).
+* A dialog detector is not a task and has no requirement template: `tutorial_requirement_text` (and
+  `Tutorial::requirement`) is empty for a dialog tutorial in every language, and no
+  `tutorial.requirement.dialog` key exists. Its panel shows the title, the optional description
+  (same localization and interpolation as any description), the current preset text and the blue
+  `tutorial.dialog.next` line (`NEXT` / `下一段` / `下一段`; no argument, drawn in the palette's
+  blue 110,180,255). Each preset text in `texts` is a literal or a string-table id: the app calls
+  `locale.text` on it and then `Tutorial::interpolate`, exactly like a description (a text that
+  names a known entry is translated; an unknown literal stays as written; `{var}` placeholders are
+  replaced per the same rule). No other interface strings are added (docs/GAME_DESIGN.md section
+  1.64).
+* A dialog tutorial may omit `description` (then its panel has no description line); a non-dialog
+  tutorial still requires one. A literal description is shown as written; an empty requirement or
+  description takes no line, and a finished (or invalid) tutorial draws no panel at all.
+* **Description interpolation**: the description is localized first (`locale.text(description)`) and
+  then `Tutorial::interpolate` replaces every `{name}` whose variable is declared by the block
+  (`dump_position`) and holds a position with `(x, y)` — `Drill built at {built_at}. Press C to centre
+  the view.` becomes `Drill built at (9, 4). Press C to centre the view.`. A variable that is unset
+  or no longer declared, an invalid name, and braces that are not a `{name}` stay as written; the
+  replacement is plain ASCII `(x, y)` (negative numbers included), not a translated format. Only the
+  description is interpolated; the title and the requirement never are (docs/GAME_DESIGN.md section
+  1.60 ⑥). The variable the description interpolates may also be a container detector's `target`
+  (section 1.61 ③): a panel can say `Drop a stone on the crate at (7, 4).` while the second tutorial
+  watches the container in the cell the same variable names; the requirement line stays
+  `ADD STONE TO THE CONTAINER` / `HAVE 5 STONE IN THE CONTAINER`.
+
+The game's own tutorials (content/layers.ecfg) name these description ids:
+
+| id | en | zh-Hans | zh-Hant |
+|---|---|---|---|
+| `tutorial.press_b.description` | `Press B to open the build menu.` | `按 B 打开建造菜单。` | `按 B 開啟建造選單。` |
+| `tutorial.hold_w.description` | `Hold W for a second to pan the view.` | `长按 W 一秒移动视野。` | `長按 W 一秒移動視野。` |
+| `tutorial.centre_zoom.description` | `Press C to centre the view, and = to zoom in.` | `按 C 居中视野，按 = 放大。` | `按 C 居中視野，按 = 放大。` |
+
 ## Adding a language
 
 1. Add the tag to `Language` and the names to `kNames` in `text/locale.cpp` (and, if it needs a

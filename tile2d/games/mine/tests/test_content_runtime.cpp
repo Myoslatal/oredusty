@@ -103,13 +103,13 @@ u32 no_room(const void*, void*) {
 
 } // namespace
 
-T2D_TEST(builtin_content_registers_eight_components_and_six_tile_types) {
+T2D_TEST(builtin_content_registers_nine_components_and_six_tile_types) {
     ComponentRegistry components;
     TileTypeRegistry tiles;
     std::vector<std::string> errors;
     T2D_REQUIRE(register_builtin_content(components, tiles, &errors));
     T2D_CHECK(errors.empty());
-    T2D_CHECK_EQ(components.count(), 8u);
+    T2D_CHECK_EQ(components.count(), 9u);
     T2D_CHECK_EQ(tiles.count(), 6u);
 
     struct ComponentCheck {
@@ -129,6 +129,7 @@ T2D_TEST(builtin_content_registers_eight_components_and_six_tile_types) {
          sizeof(SysBuildingData)},
         {kDrillComponent, kDrillInterface, &kDrillFunctions, "drill", sizeof(DrillData)},
         {kTaskComponent, kTaskInterface, &kTaskFunctions, "task", sizeof(TaskData)},
+        {kTutorialComponent, kTutorialInterface, &kTutorialFunctions, "tutorial", sizeof(TutorialData)},
     };
     for (const ComponentCheck& check : component_checks) {
         const ComponentType* type = components.find(check.type_id);
@@ -152,6 +153,16 @@ T2D_TEST(builtin_content_registers_eight_components_and_six_tile_types) {
     T2D_CHECK_GE(task->instance_size(), 3u * static_cast<u32>(sizeof(u32))); // completed + reserved + entries
     T2D_CHECK_EQ(task->interface_count(), 1u);
 
+    // The tutorial carries one interface - the detector system - and its state is the current tutorial,
+    // the latched nodes, the judge countdown and the hold seconds (docs/GAME_DESIGN.md section 1.59).
+    const ComponentType* tutorial = components.find(kTutorialComponent);
+    T2D_REQUIRE(tutorial != nullptr);
+    T2D_CHECK_EQ(components.find_by_name("tutorial"), tutorial);
+    T2D_CHECK_EQ(tutorial->version(), kBuiltinContentVersion);
+    T2D_CHECK_EQ(tutorial->instance_size(), static_cast<u32>(sizeof(TutorialData)));
+    T2D_CHECK_EQ(tutorial->interface_count(), 1u);
+    T2D_CHECK_EQ(tutorial->active_interface(kTutorialInterface), &kTutorialFunctions);
+
     // The system building carries one interface - the build timer - and its state is what it will
     // become plus how far the sweep is (docs/GAME_DESIGN.md section 1.57).
     const ComponentType* sys_building = components.find(kSysBuildingComponent);
@@ -167,8 +178,8 @@ T2D_TEST(builtin_content_registers_eight_components_and_six_tile_types) {
     const ComponentTypeId drill_components[] = {kTickerComponent, kPreviewComponent, kDrillComponent};
     // A 2x1 container of items with a task chain in it, and the click that opens its panel
     // (docs/GAME_DESIGN.md section 1.52).
-    const ComponentTypeId task_block_components[] = {kTaskComponent, kContainerComponent, kClickComponent,
-                                                     kDragComponent, kPreviewComponent};
+    const ComponentTypeId task_block_components[] = {kTaskComponent, kTutorialComponent, kContainerComponent,
+                                                     kClickComponent, kDragComponent, kPreviewComponent};
     // The system building a placement exists as while it is built: one component, no content entry
     // (docs/GAME_DESIGN.md section 1.57).
     const ComponentTypeId sys_building_components[] = {kSysBuildingComponent};
@@ -184,7 +195,7 @@ T2D_TEST(builtin_content_registers_eight_components_and_six_tile_types) {
         {kOreTileType, "ore", &kOreTileFunctions, ore_components, 1},
         {kWarehouseTileType, "warehouse", &kWarehouseTileFunctions, warehouse_components, 4},
         {kDrillTileType, "drill", &kDrillTileFunctions, drill_components, 3},
-        {kTaskBlockTileType, "task_block", &kTaskBlockTileFunctions, task_block_components, 5},
+        {kTaskBlockTileType, "task_block", &kTaskBlockTileFunctions, task_block_components, 6},
         {kSysBuildingTileType, "sys_building", &kSysBuildingTileFunctions, sys_building_components, 1},
     };
     for (const TileCheck& check : tile_checks) {
@@ -206,8 +217,8 @@ T2D_TEST(builtin_content_registers_eight_components_and_six_tile_types) {
     // Registering twice reports every refusal and changes nothing.
     errors.clear();
     T2D_CHECK_FALSE(register_builtin_content(components, tiles, &errors));
-    T2D_CHECK_EQ(errors.size(), 14u);
-    T2D_CHECK_EQ(components.count(), 8u);
+    T2D_CHECK_EQ(errors.size(), 15u);
+    T2D_CHECK_EQ(components.count(), 9u);
     T2D_CHECK_EQ(tiles.count(), 6u);
 }
 
@@ -640,6 +651,8 @@ T2D_TEST(the_builtin_content_surface_is_c_compatible_and_rtti_free) {
     static_assert(std::is_standard_layout_v<TaskShared>);
     static_assert(std::is_standard_layout_v<TaskData>);
     static_assert(std::is_standard_layout_v<TaskFunctions>);
+    static_assert(std::is_standard_layout_v<TutorialData>);
+    static_assert(std::is_standard_layout_v<TutorialFunctions>);
     static_assert(std::is_standard_layout_v<BuiltinTileFunctions>);
     static_assert(std::is_standard_layout_v<ContainerData>);
     static_assert(std::is_standard_layout_v<ClickData>);
@@ -658,6 +671,9 @@ T2D_TEST(the_builtin_content_surface_is_c_compatible_and_rtti_free) {
     static_assert(!std::is_polymorphic_v<DrillData>);
     static_assert(!std::is_polymorphic_v<TaskData>);
     static_assert(!std::is_polymorphic_v<TaskFunctions>);
+    static_assert(!std::is_polymorphic_v<TutorialData>);
+    static_assert(!std::is_polymorphic_v<TutorialFunctions>);
+    static_assert(std::is_trivially_copyable_v<TutorialData>);
     static_assert(offsetof(ContainerFunctions, header) == 0);
     static_assert(offsetof(ClickFunctions, header) == 0);
     static_assert(offsetof(DragFunctions, header) == 0);
@@ -666,6 +682,7 @@ T2D_TEST(the_builtin_content_surface_is_c_compatible_and_rtti_free) {
     static_assert(offsetof(SysBuildingFunctions, header) == 0);
     static_assert(offsetof(DrillFunctions, header) == 0);
     static_assert(offsetof(TaskFunctions, header) == 0);
+    static_assert(offsetof(TutorialFunctions, header) == 0);
     static_assert(offsetof(BuiltinTileFunctions, header) == 0);
 
     T2D_CHECK_EQ(kBuiltinContentVersion, 1u);
@@ -677,11 +694,12 @@ T2D_TEST(the_builtin_content_surface_is_c_compatible_and_rtti_free) {
     T2D_CHECK_EQ(kSysBuildingFunctions.header.struct_size, static_cast<u32>(sizeof(SysBuildingFunctions)));
     T2D_CHECK_EQ(kDrillFunctions.header.struct_size, static_cast<u32>(sizeof(DrillFunctions)));
     T2D_CHECK_EQ(kTaskFunctions.header.struct_size, static_cast<u32>(sizeof(TaskFunctions)));
+    T2D_CHECK_EQ(kTutorialFunctions.header.struct_size, static_cast<u32>(sizeof(TutorialFunctions)));
 
     const InterfaceTableHeader headers[] = {
         kContainerFunctions.header,   kClickFunctions.header,   kDragFunctions.header,
         kTickerFunctions.header,      kPreviewFunctions.header, kSysBuildingFunctions.header,
-        kDrillFunctions.header,       kTaskFunctions.header,
+        kDrillFunctions.header,       kTaskFunctions.header,    kTutorialFunctions.header,
     };
     for (const InterfaceTableHeader& header : headers) {
         T2D_CHECK_GE(header.struct_size, static_cast<u32>(sizeof(InterfaceTableHeader)));
@@ -689,11 +707,13 @@ T2D_TEST(the_builtin_content_surface_is_c_compatible_and_rtti_free) {
     }
 
     const ComponentTypeId component_ids[] = {kContainerComponent,   kClickComponent, kDragComponent,
-                                             kTickerComponent,      kPreviewComponent, kSysBuildingComponent,
-                                             kDrillComponent,       kTaskComponent};
+                                             kTickerComponent,      kPreviewComponent,
+                                             kSysBuildingComponent, kDrillComponent, kTaskComponent,
+                                             kTutorialComponent};
     const InterfaceId interface_ids[] = {kContainerInterface,   kClickInterface, kDragInterface,
-                                         kTickerInterface,      kPreviewInterface, kSysBuildingInterface,
-                                         kDrillInterface,       kTaskInterface};
+                                         kTickerInterface,      kPreviewInterface,
+                                         kSysBuildingInterface, kDrillInterface, kTaskInterface,
+                                         kTutorialInterface};
     const TileTypeId tile_type_ids[] = {kFloorTileType, kOreTileType, kWarehouseTileType, kDrillTileType,
                                         kTaskBlockTileType, kSysBuildingTileType};
     for (usize first = 0; first < std::size(component_ids); ++first) {

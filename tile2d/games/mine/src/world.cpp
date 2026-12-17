@@ -1,5 +1,6 @@
 #include <mine/world.h>
 
+#include <mine/registry.h>
 #include <mine/runtime/content/content_ids.h>
 #include <mine/types/sys_building.h>
 #include <mine/types/tile_runtime.h>
@@ -50,6 +51,48 @@ namespace {
 [[nodiscard]] std::string describe(const PlacedContent& where, const t2d::TileRect& cells) {
     return std::format("{} '{}' at {},{} {}x{} on tile layer {}", content_kind_name(where.kind), where.name,
                        cells.x, cells.y, cells.width, cells.height, where.layer);
+}
+
+/// Attaches a placement's tutorial chain (a map's place_block tutorial:: sub-object) to the plot that
+/// is to run it: the program is built once and the state starts at the first tutorial. A plot with no
+/// tutorial component still stands - the chain is reported and dropped (docs/GAME_DESIGN.md section
+/// 1.59).
+void attach_tutorial(types::Tile& plot, const PlacedContent& where, i32 layer_index,
+                     const t2d::TileRect& cells, const ContentRegistry& registry, LayerBuildReport* report) {
+    if (!where.tutorial.has_value()) return;
+    if (!plot.has_tutorial()) {
+        if (report != nullptr) {
+            report->refuse(std::format("layer {}: {} was given a tutorial, and it has no tutorial sub-object",
+                                       layer_index, describe(where, cells)));
+        }
+        return;
+    }
+    // The registry resolves a container leaf's item name to its ContentId (a leaf whose item this
+    // content does not register stays item_id 0 and can never look anything up).
+    plot.set_tutorial_program(types::build_tutorial_program(*where.tutorial, &registry));
+    if (plot.tutorial_program() != nullptr) plot.tutorial().restore(0, 0, false, 0.0f, {});
+}
+
+/// The layer's container probe for the tutorial system (docs/GAME_DESIGN.md section 1.61): the
+/// topmost plot at (x, y) among the tile layers that carries a container says how many of item it
+/// holds. A plot with no container does not hide one below it; when no container covers the cell,
+/// or the cell is off the map, the answer is false.
+bool tutorial_container_count(void* context, i32 x, i32 y, u32 item, u32* out_count) {
+    if (out_count != nullptr) *out_count = 0;
+    if (context == nullptr) return false;
+    const MineLayer& layer = *static_cast<const MineLayer*>(context);
+    const GridPos cell{x, y};
+    if (!layer.inside(cell)) return false;
+    for (i32 tile_layer = layer.layer_count() - 1; tile_layer >= 0; --tile_layer) {
+        const types::Tile* plot = layer.plot_at(tile_layer, cell);
+        if (plot == nullptr || !plot->has_container()) continue;
+        const usize stock = plot->container().count_of(ContentKind::Item, item);
+        if (out_count != nullptr) {
+            *out_count = stock > static_cast<usize>(0xFFFFFFFFu) ? 0xFFFFFFFFu : static_cast<u32>(stock);
+        }
+        return true;
+    }
+    return false;
 }
 
 /// The cells a placement covers: the size it names itself when it names one, and the footprint its
@@ -340,6 +383,15 @@ MineLayer::MineLayer(i32 index, LayerShape shape, u64 seed)
     shape_.width = cells_.width();
     shape_.height = cells_.height();
     shape_.tile_layers = cells_.layer_count();
+    // The layer hears its own builds: the internal listener collects build.completed into the tutorial
+    // inbox, which tick_tutorials hands to the tutorial system (docs/GAME_DESIGN.md section 1.60).
+    events_->submit(kBuildCompletedEvent, &MineLayer::on_build_completed_trigger, this);
+}
+
+MineLayer::~MineLayer() {
+    // The table (the whole game's, in the game) outlives the layer: a trigger naming a layer that is
+    // gone must not stay in it.
+    if (events_) events_->remove_context(this);
 }
 
 types::Tile* MineLayer::place(const ContentRegistry& registry, const ContentDefinitions& definitions,
@@ -413,6 +465,10 @@ types::Tile* MineLayer::place(const ContentRegistry& registry, const ContentDefi
     // (docs/GAME_DESIGN.md section 1.26).
     if (plots_[serial]->is_drill()) configure_drill(*plots_[serial], registry, definitions, report);
 
+    // The tutorial sub-object, when the map data gave one: the chain is attached to the plot and starts at
+    // its first tutorial with clean state (docs/GAME_DESIGN.md section 1.59).
+    attach_tutorial(*plots_[serial], where, index_, cells, registry, report);
+
     if (report != nullptr) {
         ++report->placed;
         report->cells += static_cast<usize>(cells.width) * static_cast<usize>(cells.height);
@@ -471,6 +527,9 @@ types::Tile* MineLayer::place_sys_building(const ContentRegistry& registry, cons
     // A drill is told what it stands on now, not when the sweep ends: the ore it will mine is part of
     // what it is, and a drill that found nothing is refused into the report the same way.
     if (target->is_drill()) configure_drill(*target, registry, definitions, report);
+    // The tutorial chain hangs on the target the system building will become, not on the system building
+    // itself: a tutorial starts once the plot is there (docs/GAME_DESIGN.md sections 1.57 and 1.59).
+    attach_tutorial(*target, where, index_, cells, registry, report);
 
     const std::shared_ptr<const types::TileRuntimeLibrary> library = definitions.runtime(registry);
     const std::shared_ptr<const types::RuntimeTileDefinition> runtime_definition =
@@ -531,7 +590,11 @@ types::Tile* MineLayer::build_target(const types::Tile& plot) {
 }
 
 void MineLayer::use_events(std::shared_ptr<EventTable> events) {
+    if (events_) events_->remove_context(this);
     events_ = events != nullptr ? std::move(events) : std::make_shared<EventTable>();
+    events_->submit(kBuildCompletedEvent, &MineLayer::on_build_completed_trigger, this);
+    // Events the old table collected are not part of the new one's tutorial batch.
+    tutorial_builds_.clear();
 }
 
 void MineLayer::fire_build_completed(types::Tile& plot) {
@@ -541,6 +604,35 @@ void MineLayer::fire_build_completed(types::Tile& plot) {
     const std::string_view name =
         definition != nullptr ? std::string_view(definition->name) : std::string_view{};
     (void)events_->fire(kBuildCompletedEvent, name, plot.anchor());
+}
+
+void MineLayer::on_build_completed_trigger(void* context, std::string_view info, GridPos position) {
+    if (context == nullptr) return;
+    static_cast<MineLayer*>(context)->on_build_completed_event(info, position);
+}
+
+void MineLayer::on_build_completed_event(std::string_view info, GridPos position) {
+    // The kind comes from the layer's own pending build: while the event fires the system building is
+    // still on the cells and its target is in build_targets_ (docs/GAME_DESIGN.md section 1.57). An
+    // event fired directly on the table has no such target, so it stays unkinded - it matches only a
+    // build detector written without a kind.
+    std::string kind;
+    bool ambiguous = false;
+    for (const auto& [building, pending] : build_targets_) {
+        if (building == nullptr || building->anchor() != position) continue;
+        const types::Tile* target = pending.target.get();
+        const types::TileDefinition* definition = target != nullptr ? target->definition() : nullptr;
+        if (definition == nullptr || std::string_view(definition->name) != info) continue;
+        const std::string_view resolved = content_kind_name(definition->kind);
+        if (kind.empty()) {
+            kind = std::string(resolved);
+        } else if (kind != resolved) {
+            ambiguous = true;
+            break;
+        }
+    }
+    if (ambiguous) kind.clear();
+    tutorial_builds_.push_back(PendingTutorialBuild{std::string(info), std::move(kind), position});
 }
 
 void MineLayer::finish_sys_building(types::Tile* plot) {
@@ -750,6 +842,61 @@ usize MineLayer::tick(f32 delta_seconds) {
     }
     sweep_destroyed();
     return ran;
+}
+
+usize MineLayer::tick_tutorials(const types::TutorialInput& input, f32 delta_seconds) {
+    // The tutorial system is its own pass: it reads the frame's keyboard input, not the layer's cadence,
+    // and it is not part of tick() - a tutorial block is scenery watching the player (docs/GAME_DESIGN.md
+    // section 1.59). Each plot with a program is advanced at most one step per call by its own tick.
+    // The layer's collected build.completed events are this call's batch, handed to every tutorial
+    // block; the inbox is emptied afterwards whether or not anything consumed it (section 1.60).
+    std::vector<types::TutorialBuildEvent> builds;
+    builds.reserve(tutorial_builds_.size());
+    for (const PendingTutorialBuild& pending : tutorial_builds_) {
+        builds.push_back(types::TutorialBuildEvent{pending.content, pending.kind, pending.at.x, pending.at.y});
+    }
+    types::TutorialInput frame_input = input;
+    frame_input.builds = builds.empty() ? nullptr : builds.data();
+    frame_input.build_count = static_cast<u32>(builds.size());
+    // The container probe: the layer answers what sits in the topmost container at the cell a
+    // container leaf's target variable names (docs/GAME_DESIGN.md section 1.61). The probe lives on
+    // this stack frame and is only handed to this call.
+    types::TutorialContainerProbe containers{this, &tutorial_container_count};
+    frame_input.containers = &containers;
+    usize events = 0;
+    for (const std::unique_ptr<types::Tile>& plot : plots_) {
+        if (!plot->has_tutorial_program()) continue;
+        types::Tutorial tutorial = plot->tutorial();
+        if (!tutorial.valid() || tutorial.count() == 0 || tutorial.complete()) continue;
+        const std::string before_id(tutorial.id());
+        const types::TutorialTick result = tutorial.tick(frame_input, delta_seconds);
+        switch (result) {
+        case types::TutorialTick::None: break;
+        case types::TutorialTick::Advanced:
+            ++events;
+            T2D_INFO("world: tutorial '{}' completed", before_id);
+            if (tutorial.complete()) T2D_INFO("world: all tutorials completed");
+            break;
+        case types::TutorialTick::Retried:
+            ++events;
+            T2D_INFO("world: tutorial '{}' failed; retrying", before_id);
+            break;
+        case types::TutorialTick::Branched:
+            ++events;
+            T2D_INFO("world: tutorial '{}' failed; branching to '{}'", before_id, tutorial.id());
+            break;
+        case types::TutorialTick::Failed:
+            ++events;
+            T2D_INFO("world: tutorial '{}' failed", before_id);
+            break;
+        case types::TutorialTick::ReadError:
+            ++events;
+            T2D_INFO("world: tutorial '{}' read error; branching to '{}'", before_id, tutorial.id());
+            break;
+        }
+    }
+    tutorial_builds_.clear();
+    return events;
 }
 
 // ----------------------------------------------------------------------- entities ---

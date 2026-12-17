@@ -498,8 +498,9 @@ T2D_TEST(a_mod_trigger_hears_a_system_building_finish_through_the_games_table) {
     T2D_CHECK_EQ(shared[5], 3u);
     T2D_CHECK_EQ(shared[6], 4u);
 
-    // A second fire still reaches both callbacks, with the new string and cell.
-    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{7, 2}), 2u);
+    // A second fire still reaches both callbacks, with the new string and cell; the layer's own
+    // internal build listener is the third trigger on the shared table (docs/GAME_DESIGN.md 1.60).
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{7, 2}), 3u);
     T2D_CHECK_EQ(shared[1], 2u);
     T2D_CHECK_EQ(shared[2], 2u);
     T2D_CHECK_EQ(shared[3], 5u);

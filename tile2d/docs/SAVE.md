@@ -125,8 +125,8 @@ const std::vector<u8> bytes = save::encode(file);
 ## Mine 的存档
 
 `mine` 的存档（`tile2d/games/mine/include/mine/game_save.h`）用同一个容器：`game` = `"mine"`，
-`game_version` = 1，每个 chunk 的 `version` 也都是 1（`kGameSaveChunkVersion`）。六个必需 chunk 缺一不可，
-RSCH、TASK 与 CMPT 可选：
+`game_version` = 1，每个 chunk 的 `version` 是 1（`kGameSaveChunkVersion`），`TASK` 与 `TUTS` 另有自己的版本（见下）。六个必需 chunk 缺一不可，
+RSCH、TASK、TUTS 与 CMPT 可选：
 
 | chunk | 内容 |
 |---|---|
@@ -138,7 +138,8 @@ RSCH、TASK 与 CMPT 可选：
 | `BUIL` | 进行中的建造扫描线（`sys_building` 地块）：地块在 `PLOT` 里的下标、已扫时间、总时间；字节格式与旧版完全相同 |
 | `RSCH` | 已研究的科技节点（`ResearchState::serialize`：'RST1' + 版本 + 每行 kind/id/researched）。**可选**：旧存档没有它，读档按无研究处理 |
 | `CMPT` | 自定义组件状态。**可选**：没有自定义状态时不写；旧存档没有它，读档按组件自身默认值。格式：count u32，随后每条 plot u32（`PLOT` 下标）+ type_id u64 + schema version u32 + size u32 + bytes |
-| `TASK` | 任务方块做到哪一步，以及 rate 步的实时进度（`docs/GAME_DESIGN.md` §1.52–§1.55）。**可选**：没有任务方块时不写；旧存档没有它，读档时每个任务方块都从 0 开始。**chunk 版本 2**：count u32，随后每条 plot u32（`PLOT` 下标）+ completed u32 + held f32 + entries u32（≤ `kMaxTaskWindowEntries`），再随后 entries 条 remaining f32（**剩余秒数**）+ amount u32（只写有 task 组件的地块）。**版本 1**（plot u32 + completed u32）仍可读 |
+| `TASK` | 任务方块做到哪一步，以及 rate 步的实时进度（`docs/GAME_DESIGN.md` §1.52–§1.55、§1.59）。**可选**：没有任务方块时不写；旧存档没有它，读档时每个任务方块都从 0 开始。**chunk 版本 3**：count u32，随后每条 plot u32（`PLOT` 下标）+ completed u32 + 当前任务有效 id（字符串：u16 长度 + 字节；已完成/链空写空串）+ held f32 + entries u32（≤ `kMaxTaskWindowEntries`），再随后 entries 条 remaining f32（**剩余秒数**）+ amount u32（只写有 task 组件的地块）。**版本 1**（plot u32 + completed u32）与**版本 2**（无 id 的 plot/completed/held/entries 记录）仍可读 |
+| `TUTS` | 教程进度（`docs/GAME_DESIGN.md` §1.59、§1.60、§1.61）。**可选**：没有教程的地块时不写；旧存档没有它，读档时所有教程都从第 0 条开始。container 检测器的观察记忆（`track:"add"`）是临时状态、**不在 `TUTS` 里**（读档后重新取基线；`track:"count"` 按当前库存立即判断）；container 的读取错误分支（`on_error`，§1.62）也只是当前教程变化，按教程 id 照旧存/读；`research` 检测器（§1.63）读的是当前存档的 `RSCH`（`ResearchState`），研究状态不写进 `TUTS`；`dialog` 检测器（§1.64）的当前段进度（`TutorialData.dialog[8]`）同样是临时显示状态、不写进 `TUTS`——`TUTS` 仍版本 2、无新字段，读档/重挂后当前 dialog 教程从第一段重新显示（当前教程 id/锁存/计时/elapsed/变量照旧恢复；完成 dialog 进入下一教程后进度照常保存）。**chunk 版本 2**：count u32，随后每条 plot u32（`PLOT` 下标）+ current u32（当前教程下标）+ 当前教程 id（字符串：u16 长度 + 字节；完成时为空串）+ latched u32（当前教程锁存节点位）+ judging u8（0/1）+ judge_elapsed f32 + elapsed_count u32（当前教程叶子数，完成时 0）+ elapsed f32 × elapsed_count + variable_count u32（已设置变量数，≤ `kMaxTutorialVariables`）+ 每变量 name（字符串，≤ `kMaxTutorialVariableNameBytes`）+ kind u8（1 = position，目前只有这一种）+ x i32 + y i32。建造中的任务方块，状态在其目标上（同 TASK 的“拥有者”）。**版本 1**（没有变量段）仍可读 |
 
 `PLOT` 的字节布局没有变，但字段来源已经是运行时组件：container 槽位来自 `ContainerData`，ticking
 的 period/elapsed 来自 `TickerData`，drill 的 produced 来自 `DrillData`。**建造中的地块**在运行时是
@@ -170,7 +171,7 @@ TASK 只写有 task 组件的地块（在 PLOT 里按放置顺序；建造中的
 面的“拥有者”一段），读档时按同一个下标找回地块的拥有者：下标越界、指向没有 task 的地块、同一地块
 出现两次，都整档拒绝。保存的 completed 若比本次构建给这块地的任务数还大
 （设计者把任务改短了），**夹到任务总数**并往 `report.warnings` 写一条说明——内容变了不是丢整座矿的
-理由。TASK 不存在则每个任务方块都从 0 开始；容器里的物品照旧由 PLOT 恢复，读档结束对每个任务方块
+理由（这是 v1/v2 与 v3 找不到 id 时的规则，v3 的按 id 规则见下）。TASK 不存在则每个任务方块都从 0 开始；容器里的物品照旧由 PLOT 恢复，读档结束对每个任务方块
 跑一次结算，让容器里已经够数的物品立即成为进度。
 
 TASK **版本 2** 不只存 `completed`：它把 rate 步的**已持续秒数 held** 与**当前窗口的交付记录**也写下来
@@ -180,13 +181,28 @@ TASK **版本 2** 不只存 `completed`：它把 rate 步的**已持续秒数 he
 恢复顺序是**容器（PLOT）→ TASK（completed/held/窗口）→ 逐个任务方块结算**：如果存档时 held 刚好
 够 `hold`，读档的结算会立即完成这一步并消费容器里的物品，与存档前一刻的表现一致。
 
-**旧档兼容**：TASK **版本 1**（count + plot + completed）照旧可读，读回来 held=0、窗口为空、容器物品
-保留；其它版本、越界/重复 plot、非 task 地块、entries 超限、remaining 非有限或 ≤0、amount=0、尾随
-字节都**整档拒绝**。没有 TASK chunk 的旧档仍按全部从 0 开始。
+**旧档兼容**：TASK **版本 1**（count + plot + completed）照旧可读，读回来 held=0、窗口为空；**版本 2**
+（无 id）按保存的 completed 下标恢复，held/窗口照旧，容器物品保留。版本不是 1/2/3 的、越界/重复 plot、
+非 task 地块、entries 超限、remaining 非有限或 ≤0、amount=0、尾随字节、id 字段截断/超长都**整档拒绝**。
+没有 TASK chunk 的旧档仍按全部从 0 开始。
+
+TASK **版本 3** 在 `completed` 后多一个**当前任务的有效 id**（`docs/GAME_DESIGN.md` §1.59 ⑦）：任务的 `id` 字段写了就用它，没写用条目名（`name`），有效 id 在同一内容内唯一（重复在读内容时拒绝）。写出时若当前步骤存在（`completed < tasks.size()`）写它的有效 id，链已走完或内容没有该下标时写空串。读档时：**id 非空**就在当前内容的 `tasks` 里按有效 id 找下标——找到就把 `completed` 设成新下标（即使与保存的下标不同，不算错）；找不到就按保存的下标夹到 `0..任务数` 并往 `report.warnings` 写一条 `the task '<id>' this save names is not in the content any more; resuming at step N`（此分支不再另写 `clamped`）。**id 为空**（保存时已完成，或 v1/v2 没有 id）沿用原逻辑：`completed` 夹到任务数，保存值超过任务数时写原来的 `... the count is clamped` 警告；保存时已完成而内容追加了任务 → 从旧任务数（新任务）继续。其余 held/窗口的校验、恢复与“读档后逐个任务方块结算”都不变。**版本 1/2 仍可读**：v2 没有 id 字段，按保存的 completed 下标恢复；v1 读起来 held=0、窗口为空。版本不是 1/2/3 的、或新字段截断/超长的整档拒绝（消息含 `TASK` 与版本号）。
+
+**TUTS（教程进度，版本 2）** 保存每个有教程程序的地块（或在建 `sys_building` 的目标）的当前教程与当前教程的实时状态：count u32；每条 plot u32（`PLOT` 下标）、current u32、当前教程 id（字符串，u16 长度 + 字节，≤128 字节；已完成时为空串）、latched u32、judging u8（0/1）、judge_elapsed f32、elapsed_count u32（当前教程叶子数，完成时 0）、elapsed f32 × elapsed_count；**版本 2** 在最后加变量段：`variable_count u32`（只数 `kind != kTutorialValueNone` 的已设置槽，按槽位顺序；`kind` 目前只能是 `1` = Position）随后每变量 `name`（字符串，u16 长度 + 字节，≤32 字节）、`kind u8`、`x i32`、`y i32`。写出时只写 `has_tutorial_program() && tutorial.count() > 0` 的地块（变量属于这个任务方块，教程链已完成也照样写已设置的变量）；没有这样的地块就不写 chunk。它只存**当前**教程的锁存/计时/elapsed 与方块已设置的变量（已完成的教程不保留状态）。读档与 `PLOT` 的重建、`LayerRules`、教程 id 与变量名有关（`docs/GAME_DESIGN.md` §1.59 ⑤、§1.60 ④）；`container` 检测器的观察记忆（`TutorialData.container[8]`：`track:"add"` 上次观察的格、数量与 valid）是运行时临时状态、**不写入 `TUTS`**（`TUTS` 仍版本 2，格式未变）：读档后 `restore` 把它清空，add 叶的下一次有效观察重新取基线，count 叶按当前库存立即判断（见 `docs/GAME_DESIGN.md` §1.61 ②④）。container 的读取错误分支（`TutorialTick::ReadError`，`docs/GAME_DESIGN.md` §1.62）也只把 `current` 换成 `on_error` 目标教程并清空该教程状态（变量保留）：`TUTS` 仍版本 2、无新字段/新状态，当前教程按 id 照旧保存/恢复。`research` 检测器（`op:"research"`，§1.63）读的是当前存档的 `RSCH`（`ResearchState`）与当前注册表，研究状态不写进 `TUTS`：`TUTS` 仍版本 2、无新字段；读档/重载后 research 叶在下次世界界面 tick 按当前 `RSCH` 求值（已被 `TUTS` 恢复锁存位的叶不再调用探针）；`dialog` 检测器（`op:"dialog"`，§1.64）的页进度（每叶当前段）也是运行时临时状态、不写入 `TUTS`（仍版本 2、无新字段/新状态）：读档/重挂后 `restore` 把 `TutorialData.dialog[8]` 清 0，当前 dialog 教程从第一段重新显示；当前教程 id/锁存/计时/elapsed/变量照旧按 `TUTS` 保存恢复；完成 dialog 进入下一教程后，保存的 current/id 是下一教程、页从 0 起，下一教程进度正常存档：
+
+* `load_game_save(file, registry, definitions, report, layers)` 的最后一个参数是**当前内容加载的层规则**（app 传 `&content_.report().layers`；可空）。重建每个 `PLOT` 时，按“瓦片层 + 锚点 + kind + content 名”在 `layers` 的对应层（`META` 的层号就是 `LayerRules` 的顺序）里匹配 `place_block` 的 `tutorial::` 并**重新挂上教程程序**（普通地块与在建 `sys_building` 的目标都挂；发生在 `place`/`place_sys_building` 之前）。`layers == nullptr` 时不重建教程，`TUTS` 记录全部按“内容已移除”警告跳过。
+* 读 `TUTS`（在所有地块建好、TASK 结算之后、CMPT 之前）：按 id 在当前教程程序里找 `current`：**找到**就用它的下标，并且当 `elapsed_count` 等于该教程的叶子数时恢复 `latched`/`judging`/`judge_elapsed`/`elapsed`（该教程 `judge <= 0` 时 `judging` 归 0、`judge_elapsed` 归 0，防止无效计时）；叶子数不同 → 该教程状态清零，警告 `the tutorial '<id>' changed shape; its progress restarted`。**找不到 id** → 用保存的 `current` 夹到 `0..教程数`，警告 `the tutorial '<id>' this save names is no longer defined; resuming at step N`；若保存下标超过新教程数，再加一条 `clamped` 警告；状态清零。**id 为空**（保存时全部完成）→ 用保存的 `current`；超过新教程数就夹取并写 `clamped` 警告；新内容在末尾追加了教程时，从新教程（旧总数那一条）开始、状态清零。夹取后等于教程数（全部完成）→ 恢复成完成态（状态全零）。`TUTS` 记录指向的地块没有教程程序（层规则删了 `tutorial::`）→ **跳过该条**并警告 `the TUTS record for plot N names a plot that no longer carries a tutorial; skipped`（不拒绝整档，属内容变更）。
+* **版本 2 的变量**：base 状态 `restore` 已把方块变量清空；随后每个保存的变量按**名字**恢复：`view.find_variable(name)` 找到槽就 `set_variable(slot, {kTutorialValuePosition, x, y})`；找不到（新内容删了/改名了 `dump_position` 声明）→ 整条记录仍成功读入、该变量丢弃并往 `report.warnings` 写 `the tutorial variable '<name>' is no longer defined; dropped`（每个变量一条）。变量恢复与教程 id 找不到、叶子数变化、`current` 夹取、全部完成**互相独立**（只要新内容还声明这个名字，变量照样恢复）；TUTS 记录因 owner 没有教程程序被整条跳过时不恢复变量、也不额外加变量警告（已有跳过警告）。**版本 1** 记录没有变量段：变量视为全部未设置；新构建总写版本 2。恢复后的变量（Position）既供描述 `{变量}` 插值、也供 `container` 检测器的 `target` 选块（`target:"crate_at"` 读该变量的 `(x, y)`）；`container` 的 add 观察记忆不存档，读档后重新取基线；container 的读取错误（`on_error`）分支保留变量，读档后目标教程同样可继续用这些变量。
+* **container 观察记忆**：`TUTS` 不保存它；`restore` 清空 `TutorialData.container[8]`（与变量清空一起），教程推进/失败 retry/on_fail 的 `reset_state` 也清空它（变量保留）。所以读档后的行为是：`track:"add"` 的第一个有效观察取当前库存作基线（读档前已有的库存不算新增），`track:"count"` 按当前库存立即检查是否 `>= count`；物品 id 与探针在放置/读档时由当前注册表与层重建。
+* **畸形 TUTS 整档拒绝**：版本不是 **1/2**（消息 `the TUTS chunk is at version <v>, and this build reads versions 1 and 2`）、count 超过 `PLOT` 数、plot 下标越界、同一 plot 两次、judging 不是 0/1、`judge_elapsed` 非有限或负数、任一 `elapsed` 非有限或负数、`elapsed_count > kMaxTutorialLeaves`（8）、id 字符串超长/截断、`variable_count > kMaxTutorialVariables`（8，消息含变量上限）、变量名非法/空/超 32 字节（消息含 `names variable '<name>'` 与名字规则）、变量 `kind` 不是 1（0 或未知值拒绝，消息含 kind 值）、同一记录内变量名重复（`twice`）、变量段截断（`a TUTS record cannot be read`）、`TUTS` 有尾随字节。错误信息带 `TUTS`。
+* 没有 `TUTS` 的旧存档（或没有教程的存档）不受影响：所有教程从第 0 条开始，变量全未设置。`TUTS` 是可选 chunk；新构建写带 `TUTS` 的档时，不认识它的旧构建会忽略它，教程进度只会丢失而不会读错。
+
+
 
 读档是**要么整座矿、要么什么都没有**（`load_game_save`）：
 
 * 六个必需 chunk 必须都在、版本都是 1；认不得的 chunk 被忽略而不是报错（新存档旧游戏仍能读）。
+* `TASK`/`TUTS`（可选）存在时按上面的版本与记录规则校验并恢复（`TASK` 读 1/2/3，`TUTS` 读 1/2）；`TUTS` 需要可空的 `LayerRules` 参数，按当前内容的层规则重建教程程序，变量按名恢复（恢复的变量同时供描述插值与 container `target` 选块；container 观察记忆不存档、读档后重新取基线）。
 * `CONT` 的名字表必须能**完整**翻译：存档里有、本次构建没有的内容，整档拒绝（并报出缺了哪些）。
 * 地块按存档顺序经 `MineLayer::place`（普通地块）或 `MineLayer::place_sys_building`（`BUIL` 里有的
   地块，按保存的 seconds 建 `sys_building`，目标按保存的 kind/id 经 `CONT` 翻译）重新放置，所以放置
@@ -205,13 +221,14 @@ TASK **版本 2** 不只存 `completed`：它把 rate 步的**已持续秒数 he
 * 镜像计数在全部地块放好之后用 `MineLayer::recount_mirrored()` 重新统计：放置时按层 RNG 掷的骰子不是存档里的那个。
 * `RSCH` 在 **RSCH chunk 存在** 时才应用（版本必须是 1）：没有它的旧存档按“什么都没研究”读，节点表由本次构建的内容数据重建；
   有它但读不完整则整档拒绝。
+* `TUTS` 记录与当前内容的教程程序匹配：按 id 恢复、结构变化/被删时按上面的规则清零或跳过并写 `report.warnings`，畸形整档拒绝。
 
 **保存了**：会话、世界/层的种子与形状、层的编号、全部地块与容器、掉落物、进行中的建造、建筑解锁、已研究的科技节点、
-任务方块的任务进度（TASK）、世界时钟、镜头位置与缩放。
+任务方块的任务进度（TASK）、教程进度（TUTS：当前教程 id 与当前教程的锁存/计时/elapsed，以及该任务方块已设置的 dump_position 变量——这些变量供描述插值与 container 的 target 选块使用；container 的 add 观察记忆不存档）、世界时钟、镜头位置与缩放。
 
 **没有保存**：钻头的 RNG 流（读档后按内容 id/锚点重新播种，之后的产出序列不保证逐位相同）、界面状态
 （选中的地块、双击计时、拖在指针上的掉落物、建造栏是否打开）、内容包/模组的加载列表本身（存档只记内容的
-**名字**，读档用的是当前进程加载的那一套；名字对不上就拒绝，而不是退回本次构建里 id 相同的别的东西）。
+**名字**，读档用的是当前进程加载的那一套；名字对不上就拒绝，而不是退回本次构建里 id 相同的别的东西）、教程程序（来自当前内容的 `LayerRules`，读档时按层规则重新匹配；层规则删了或改了教程时，TUTS 按 id 恢复、清零或跳过并警告）。
 
 ### 入口与按键
 
@@ -280,7 +297,7 @@ TASK **版本 2** 不只存 `completed`：它把 rate 步的**已持续秒数 he
 * 树的位置**由程序算**：`column = depth`（根为 0），同列的节点按出现顺序排行；界面用 `kResearchColumnStep` /
   `kResearchRowStep` 乘自己的节点尺寸，视图由 WASD 平移。
 * 可见性：根、已研究、或任一 parent 已研究的节点才显示；连线只画两端都可见的 parent→child。
-* 研究条件：可见、未研究、所有 parent 已研究、`world_.layer().index() >= min_layer`；成功后记入 `ResearchState`，
+* 研究条件：可见、未研究、所有 parent 已研究、`world_.layer().index() >= min_layer`；成功后记入 `ResearchState`（`RSCH` 随存档保存；教程 `op:"research"` 检测器直接读它——`research_researched` 只查注册表与 `RSCH`，不需要 `ResearchTree` 已构建；研究状态不写入 `TUTS`，`TUTS` 仍版本 2 无新字段；读档后 research 叶在下次世界界面 tick 按当前 `RSCH` 求值，`TUTS` 已恢复其锁存位则不再探针），
   同一内容在 `BuildingUnlocks` 里解锁（石头仓库研究后进建造栏），并立刻 `save_game()` 一次。
 * 状态写进 `RSCH` chunk；没有这一块的旧存档读成“什么都没研究”。界面入口是建造侧边栏的 **TECH** 按钮：左侧分类、
   右侧节点图、鼠标点分类/节点/RESEARCH，键盘 Up/Down 选节点、Left/Right 切分类、Enter 研究、Esc 返回。

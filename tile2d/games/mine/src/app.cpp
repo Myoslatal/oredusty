@@ -15,6 +15,7 @@
 #include <t2d/save/archive.h>
 
 #include <ore/core/image.h>
+#include <ore/platform/input.h>
 
 #include <algorithm>
 #include <bit>
@@ -27,6 +28,109 @@
 namespace mine {
 namespace {
 
+// The tutorial system indexes its input by GLFW's key codes (types/tutorial_input.h), and so does the
+// engine's ore::Key: every key a tutorial can name has to agree between the two enums, checked here so
+// the engine moving a code is a build failure and not a detector that silently stops matching.
+#define MINE_TUTORIAL_KEY_AGREES(name)                                                                 \
+    static_assert(static_cast<i32>(ore::Key::name) == static_cast<i32>(types::TutorialKey::name),      \
+                  "TutorialKey::" #name " must equal ore::Key::" #name)
+MINE_TUTORIAL_KEY_AGREES(Space);
+MINE_TUTORIAL_KEY_AGREES(Apostrophe);
+MINE_TUTORIAL_KEY_AGREES(Comma);
+MINE_TUTORIAL_KEY_AGREES(Minus);
+MINE_TUTORIAL_KEY_AGREES(Period);
+MINE_TUTORIAL_KEY_AGREES(Slash);
+MINE_TUTORIAL_KEY_AGREES(Num0);
+MINE_TUTORIAL_KEY_AGREES(Num1);
+MINE_TUTORIAL_KEY_AGREES(Num2);
+MINE_TUTORIAL_KEY_AGREES(Num3);
+MINE_TUTORIAL_KEY_AGREES(Num4);
+MINE_TUTORIAL_KEY_AGREES(Num5);
+MINE_TUTORIAL_KEY_AGREES(Num6);
+MINE_TUTORIAL_KEY_AGREES(Num7);
+MINE_TUTORIAL_KEY_AGREES(Num8);
+MINE_TUTORIAL_KEY_AGREES(Num9);
+MINE_TUTORIAL_KEY_AGREES(Semicolon);
+MINE_TUTORIAL_KEY_AGREES(Equal);
+MINE_TUTORIAL_KEY_AGREES(A);
+MINE_TUTORIAL_KEY_AGREES(B);
+MINE_TUTORIAL_KEY_AGREES(C);
+MINE_TUTORIAL_KEY_AGREES(D);
+MINE_TUTORIAL_KEY_AGREES(E);
+MINE_TUTORIAL_KEY_AGREES(F);
+MINE_TUTORIAL_KEY_AGREES(G);
+MINE_TUTORIAL_KEY_AGREES(H);
+MINE_TUTORIAL_KEY_AGREES(I);
+MINE_TUTORIAL_KEY_AGREES(J);
+MINE_TUTORIAL_KEY_AGREES(K);
+MINE_TUTORIAL_KEY_AGREES(L);
+MINE_TUTORIAL_KEY_AGREES(M);
+MINE_TUTORIAL_KEY_AGREES(N);
+MINE_TUTORIAL_KEY_AGREES(O);
+MINE_TUTORIAL_KEY_AGREES(P);
+MINE_TUTORIAL_KEY_AGREES(Q);
+MINE_TUTORIAL_KEY_AGREES(R);
+MINE_TUTORIAL_KEY_AGREES(S);
+MINE_TUTORIAL_KEY_AGREES(T);
+MINE_TUTORIAL_KEY_AGREES(U);
+MINE_TUTORIAL_KEY_AGREES(V);
+MINE_TUTORIAL_KEY_AGREES(W);
+MINE_TUTORIAL_KEY_AGREES(X);
+MINE_TUTORIAL_KEY_AGREES(Y);
+MINE_TUTORIAL_KEY_AGREES(Z);
+MINE_TUTORIAL_KEY_AGREES(LeftBracket);
+MINE_TUTORIAL_KEY_AGREES(Backslash);
+MINE_TUTORIAL_KEY_AGREES(RightBracket);
+MINE_TUTORIAL_KEY_AGREES(GraveAccent);
+MINE_TUTORIAL_KEY_AGREES(Escape);
+MINE_TUTORIAL_KEY_AGREES(Enter);
+MINE_TUTORIAL_KEY_AGREES(Tab);
+MINE_TUTORIAL_KEY_AGREES(Backspace);
+MINE_TUTORIAL_KEY_AGREES(Insert);
+MINE_TUTORIAL_KEY_AGREES(Delete);
+MINE_TUTORIAL_KEY_AGREES(Right);
+MINE_TUTORIAL_KEY_AGREES(Left);
+MINE_TUTORIAL_KEY_AGREES(Down);
+MINE_TUTORIAL_KEY_AGREES(Up);
+MINE_TUTORIAL_KEY_AGREES(PageUp);
+MINE_TUTORIAL_KEY_AGREES(PageDown);
+MINE_TUTORIAL_KEY_AGREES(Home);
+MINE_TUTORIAL_KEY_AGREES(End);
+MINE_TUTORIAL_KEY_AGREES(F1);
+MINE_TUTORIAL_KEY_AGREES(F2);
+MINE_TUTORIAL_KEY_AGREES(F3);
+MINE_TUTORIAL_KEY_AGREES(F4);
+MINE_TUTORIAL_KEY_AGREES(F5);
+MINE_TUTORIAL_KEY_AGREES(F6);
+MINE_TUTORIAL_KEY_AGREES(F7);
+MINE_TUTORIAL_KEY_AGREES(F8);
+MINE_TUTORIAL_KEY_AGREES(F9);
+MINE_TUTORIAL_KEY_AGREES(F10);
+MINE_TUTORIAL_KEY_AGREES(F11);
+MINE_TUTORIAL_KEY_AGREES(F12);
+MINE_TUTORIAL_KEY_AGREES(LeftShift);
+MINE_TUTORIAL_KEY_AGREES(LeftControl);
+MINE_TUTORIAL_KEY_AGREES(LeftAlt);
+MINE_TUTORIAL_KEY_AGREES(RightShift);
+MINE_TUTORIAL_KEY_AGREES(RightControl);
+MINE_TUTORIAL_KEY_AGREES(RightAlt);
+#undef MINE_TUTORIAL_KEY_AGREES
+
+/// The frame's keyboard state in the shape the tutorial system reads: one byte per supported key code
+/// for down, pressed and released. A detector can only name a key in TutorialKey, so only those codes
+/// are copied; the loop is the array's size, not a table.
+[[nodiscard]] types::TutorialInput tutorial_input_from(const ore::InputState& state) {
+    types::TutorialInput input;
+    for (i32 code = 0; code < types::kTutorialKeyCodeCount; ++code) {
+        const ore::Key key = static_cast<ore::Key>(code);
+        const usize index = static_cast<usize>(code);
+        input.down[index] = state.key_down(key) ? 1u : 0u;
+        input.pressed[index] = state.key_pressed(key) ? 1u : 0u;
+        input.released[index] = state.key_released(key) ? 1u : 0u;
+    }
+    return input;
+}
+
 /// Colours are built with make_rgba: the packed layout is 0xAABBGGRR, so writing a hex literal as if it
 /// were 0xRRGGBBAA silently swaps red and blue.
 struct Palette {
@@ -38,6 +142,8 @@ struct Palette {
     u32 accent = ore::make_rgba(246, 200, 70);
     u32 highlight = ore::make_rgba(246, 200, 70, 70);
     u32 warning = ore::make_rgba(111, 208, 246);
+    /// The dialog tutorial's NEXT line: a clearly blue clickable text (docs/GAME_DESIGN.md 1.64).
+    u32 dialog_next = ore::make_rgba(110, 180, 255);
     u32 error = ore::make_rgba(240, 120, 110);
     u32 grid_background = ore::make_rgba(14, 12, 11);
     u32 grid_line = ore::make_rgba(48, 40, 34);
@@ -377,6 +483,16 @@ void MineApp::on_update(f32 delta_seconds) {
         case Screen::Research: handle_research_input(delta_seconds); break;
         case Screen::SaveName: handle_save_name_input(); break;
         case Screen::SaveList: handle_save_list_input(); break;
+    }
+    // The tutorial's main system reads this frame's key edges, so it runs on the world screen only: the
+    // research page or the content list pauses it (docs/GAME_DESIGN.md section 1.59). The layer takes
+    // the input and the frame's seconds; its return value is the events, which tick_tutorials already
+    // logged, so nothing here needs it.
+    if (screen_ == Screen::World && world_.has_layer()) {
+        types::TutorialInput tutorial_input = tutorial_input_from(input());
+        types::TutorialResearchProbe research_probe{this, &MineApp::tutorial_research_probe};
+        tutorial_input.research = &research_probe;
+        (void)world_.layer().tick_tutorials(tutorial_input, delta_seconds);
     }
     // The platform text input (fcitx5 and the other IMEs on Wayland) is on only while the name field
     // has the focus: every other screen, and the buttons on this one, turn it off. On X11 this is a
@@ -1457,7 +1573,7 @@ bool MineApp::load_game_file(const std::string& path) {
     }
     GameLoadReport report;
     std::optional<GameSaveData> loaded =
-        load_game_save(*save, registry_, content_.report().definitions, &report);
+        load_game_save(*save, registry_, content_.report().definitions, &report, &content_.report().layers);
     if (!loaded.has_value()) {
         // A save that cannot come back as it was is refused as a whole, and the mine being played is
         // left alone: half a mine is worse than the one that was there (mine/game_save.h).
@@ -1779,6 +1895,12 @@ void MineApp::handle_research_input(f32 delta_seconds) {
     }
     if (input.key_pressed(ore::Key::Enter)) research_selected();
     if (input.key_pressed(ore::Key::Escape)) screen_ = Screen::World;
+}
+
+bool MineApp::tutorial_research_probe(void* context, std::string_view content, std::string_view kind) {
+    const MineApp* app = static_cast<const MineApp*>(context);
+    if (app == nullptr) return false;
+    return research_researched(app->registry_, app->research_, content, kind);
 }
 
 void MineApp::research_selected() {
@@ -2614,7 +2736,13 @@ void MineApp::handle_world_input(f32 delta_seconds) {
     // click, and two of them in the same cell are a double click. The camera is settled by now, so the
     // press and every move after it are measured against the same view. What else a pointer may do to a
     // cell is still the action table the designer has not given (section 7.14).
-    if (world_.has_layer() && area.contains(mouse) && input.mouse_pressed(ore::MouseButton::Left)) {
+    // A dialog tutorial's NEXT is a click target ahead of the map and the sidebar: a press on it
+    // shows the next preset text (the tick later this frame advances the tutorial once the last
+    // text has been shown) and does nothing else - no drag, no selection, no placement, no sidebar
+    // or map click. Any other press is handled exactly as before.
+    if (input.mouse_pressed(ore::MouseButton::Left) && dialog_next_clicked(mouse)) {
+        // The click belonged to the tutorial panel's NEXT line; consume it here.
+    } else if (world_.has_layer() && area.contains(mouse) && input.mouse_pressed(ore::MouseButton::Left)) {
         const t2d::Vec2 at = world_camera_.world_of(mouse);
         if (!world_drag_.begin(world_.layer(), at)) {
             const GridPos cell{t2d::floor_to_i32(at.x), t2d::floor_to_i32(at.y)};
@@ -3736,6 +3864,146 @@ void MineApp::draw_build_sidebar() {
                 materials, layout.details.width());
 }
 
+MineApp::TutorialPanelLayout MineApp::tutorial_panel_layout(const types::Tutorial& tutorial) const {
+    TutorialPanelLayout out;
+    const f32 screen_w = static_cast<f32>(renderer().width());
+    const f32 screen_h = static_cast<f32>(renderer().height());
+    if (screen_w <= 0.0f || screen_h <= 0.0f) return out;
+    const f32 padding = 6.0f * unit_;
+    const f32 gap = 3.0f * unit_;
+    t2d::TextStyle style;
+    style.size_px = body_px_;
+    // The lines: the tutorial's place in the chain (accent), what the current detector asks for
+    // (text), the tutorial's description (dim) and - for a dialog tutorial - its optional
+    // description, the current preset text (text) and the blue NEXT line. Empty lines take no room.
+    std::string title = format_localized(locale_.text("tutorial.title"), tutorial.current() + 1,
+                                         tutorial.count());
+    std::string requirement = tutorial.requirement(locale_);
+    std::string description(locale_.text(tutorial.description()));
+    // A description may name a dump_position variable as {name}: localized first, then interpolated
+    // with the position the tutorial's build detector wrote (docs/GAME_DESIGN.md section 1.60).
+    description = tutorial.interpolate(description);
+    const bool dialog = tutorial.dialog();
+    std::vector<TutorialPanelLine> lines;
+    lines.push_back(TutorialPanelLine{std::move(title), kPalette.accent, {}});
+    if (!requirement.empty()) lines.push_back(TutorialPanelLine{std::move(requirement), kPalette.text, {}});
+    if (!description.empty()) {
+        lines.push_back(TutorialPanelLine{std::move(description), kPalette.text_dim, {}});
+    }
+    bool has_next = false;
+    if (dialog) {
+        const u32 page = tutorial.dialog_page();
+        const usize count = tutorial.dialog_texts();
+        // A preset text is localized and interpolated exactly like a description (the app owns the
+        // string table and the task block's variables); the core keeps the raw literal or key.
+        const auto text_of = [&](usize index) {
+            std::string text(locale_.text(tutorial.dialog_text(index)));
+            return tutorial.interpolate(text);
+        };
+        if (page < count) {
+            std::string body = text_of(page);
+            if (!body.empty()) {
+                lines.push_back(TutorialPanelLine{std::move(body), kPalette.text, {}});
+            }
+            // The blue NEXT line is the click target: every page shows it, including the last one.
+            std::string next(locale_.text("tutorial.dialog.next"));
+            if (!next.empty()) {
+                lines.push_back(TutorialPanelLine{std::move(next), kPalette.dialog_next, {}});
+                has_next = true;
+            }
+        } else if (count > 0) {
+            // Defensive (the same frame's tick normally advances the tutorial once every text has
+            // been shown): the last preset text stays on screen and no NEXT is drawn or clickable.
+            std::string body = text_of(count - 1);
+            if (!body.empty()) {
+                lines.push_back(TutorialPanelLine{std::move(body), kPalette.text, {}});
+            }
+        }
+    }
+    // The panel starts where the tutorial data puts it, and the text wraps to the room right of
+    // that: asked for by screen fraction, then the panel is kept on the screen below.
+    f32 x = std::clamp(tutorial.ui_x(), 0.0f, 1.0f) * screen_w;
+    f32 y = std::clamp(tutorial.ui_y(), 0.0f, 1.0f) * screen_h;
+    const f32 inner_max = std::max(32.0f, screen_w - x - 2.0f * padding);
+    f32 inner_w = 0.0f;
+    f32 content_h = 0.0f;
+    for (TutorialPanelLine& line : lines) {
+        line.metrics = text_->measure(line.text, fonts_, style, inner_max);
+        inner_w = std::max(inner_w, line.metrics.width);
+        content_h += line.metrics.height;
+    }
+    if (!lines.empty()) content_h += gap * static_cast<f32>(lines.size() - 1u);
+    const f32 panel_w = std::min(screen_w, inner_w + 2.0f * padding);
+    const f32 panel_h = std::min(screen_h, content_h + 2.0f * padding);
+    // Kept on the screen: a panel that would run off the right or bottom edge moves back in rather
+    // than being cut.
+    x = std::clamp(x, 0.0f, std::max(0.0f, screen_w - panel_w));
+    y = std::clamp(y, 0.0f, std::max(0.0f, screen_h - panel_h));
+    out.panel = t2d::Aabb2{t2d::Vec2{x, y}, t2d::Vec2{x + panel_w, y + panel_h}};
+    out.inner_max = inner_max;
+    if (has_next && !lines.empty()) {
+        // The NEXT line is the last one; its top is where the lines above it leave the wrapping cursor,
+        // measured from the same panel origin the draw pass starts from, plus a small margin so the
+        // text is not a one-pixel target.
+        f32 line_top = out.panel.min.y + padding;
+        for (usize index = 0; index + 1 < lines.size(); ++index) {
+            line_top += lines[index].metrics.height + gap;
+        }
+        const TutorialPanelLine& next_line = lines.back();
+        const f32 margin = 4.0f * unit_;
+        const f32 left = out.panel.min.x + padding;
+        out.next_hit = t2d::Aabb2{
+            t2d::Vec2{left - margin, line_top - margin},
+            t2d::Vec2{left + next_line.metrics.width + margin, line_top + next_line.metrics.height + margin}};
+        out.has_next = true;
+    }
+    out.lines = std::move(lines);
+    return out;
+}
+
+bool MineApp::dialog_next_clicked(t2d::Vec2 point) {
+    if (!world_.has_layer()) return false;
+    if (renderer().width() <= 0 || renderer().height() <= 0) return false;
+    // Panels are drawn in plots() order, so a later plot sits on top: the hit test walks backwards so
+    // an overlap resolves to the one the player sees.
+    const std::vector<std::unique_ptr<types::Tile>>& plots = world_.layer().plots();
+    for (usize index = plots.size(); index > 0; --index) {
+        const std::unique_ptr<types::Tile>& plot = plots[index - 1];
+        if (!plot->has_tutorial_program()) continue;
+        const types::Tutorial tutorial = plot->tutorial();
+        if (!tutorial.valid() || tutorial.count() == 0 || tutorial.complete()) continue;
+        if (!tutorial.dialog()) continue;
+        const TutorialPanelLayout layout = tutorial_panel_layout(tutorial);
+        if (!layout.has_next || !layout.next_hit.contains(point)) continue;
+        (void)tutorial.dialog_advance();
+        return true;
+    }
+    return false;
+}
+
+void MineApp::draw_tutorial_panels() {
+    if (!world_.has_layer()) return;
+    const f32 padding = 6.0f * unit_;
+    const f32 gap = 3.0f * unit_;
+    // Every tutorial block still running shows its own panel, at the screen fraction its tutorial
+    // sub-object's ui:: x/y names: 0,0 is the top left of the window, so the default 0.02/0.10 sits
+    // just under the layer badge (docs/GAME_DESIGN.md sections 1.59 and 1.64).
+    for (const std::unique_ptr<types::Tile>& plot : world_.layer().plots()) {
+        if (!plot->has_tutorial_program()) continue;
+        const types::Tutorial tutorial = plot->tutorial();
+        if (!tutorial.valid() || tutorial.count() == 0 || tutorial.complete()) continue;
+        const TutorialPanelLayout layout = tutorial_panel_layout(tutorial);
+        batch_->draw_rect(layout.panel, kPalette.panel_fill);
+        batch_->draw_rect_outline(layout.panel, 2.0f, kPalette.panel_edge);
+        f32 cursor_y = layout.panel.min.y + padding;
+        for (const TutorialPanelLine& line : layout.lines) {
+            cursor_y += draw_line(layout.panel.min.x + padding, cursor_y, body_px_, line.color, line.text,
+                                  layout.inner_max);
+            cursor_y += gap;
+        }
+    }
+}
+
 void MineApp::draw_world_overlay() {
     if (!world_.has_layer()) return;
     const t2d::Aabb2 area = world_area();
@@ -3873,6 +4141,9 @@ void MineApp::draw_world_overlay() {
             kPalette.accent);
     }
     draw_build_sidebar();
+    // The tutorial panels last of all: they are the one thing on this overlay the player is meant to
+    // act on, so nothing the interface draws may cover them (docs/GAME_DESIGN.md section 1.59).
+    draw_tutorial_panels();
 }
 
 MineApp::ImagePassCost MineApp::draw_sandbox_images(ore::RenderFrame& frame,

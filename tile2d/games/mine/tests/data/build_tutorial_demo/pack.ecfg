@@ -1,0 +1,13 @@
+# 教程 build 检测器与变量插值的截图/冒烟用内容包（docs/GAME_DESIGN.md §1.60）。
+#
+# 它只给故事**加一层** build_tutorial_showcase（排在游戏本体 layer:: entrance:: 之后 → 第 2 层，index 1），
+# 内容全部点本体已有的：地板 dirt、warehouse:: stone、ore:: stone、structure:: task_block、drill:: stone。
+# 加层是内容包能做的事（docs/MODS.md），所以这个包不注册任何新内容，也不进游戏本体；它只用于建造教程
+# 面板的截图与无头真输入冒烟。
+#
+# 用法：--content games/mine/tests/data/build_tutorial_demo --world story --world-view 1 --mine-layer 1。
+# 流程：双击 (5,4) 石头仓库 → 按 B → 选 extraction 里的石头钻头 → 点 (9,4) 矿石 → 等 5.5 秒建造完成
+# → 面板第 2 条显示 Drill built at (9, 4). → 按 C 完成全部教程。
+id:"build_tutorial_demo"
+name:"Build tutorial demo"
+version:"0.1"

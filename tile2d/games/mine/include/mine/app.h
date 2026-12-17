@@ -178,6 +178,10 @@ private:
     /// Pays for the selected node out of the selected warehouse, marks it researched and unlocks the
     /// building it names (the stone warehouse is a node and a building at once).
     void research_selected();
+    /// The research probe the tutorial tick reads for its research leaves (docs/GAME_DESIGN.md
+    /// section 1.63): whether the save has researched the named content (empty kind = any kind).
+    [[nodiscard]] static bool tutorial_research_probe(void* context, std::string_view content,
+                                                      std::string_view kind);
     /// Where the research screen puts its parts for this window. The drawing pass and the hit tests both
     /// ask this one question, so a click lands on what is drawn.
     struct ResearchLayout {
@@ -386,6 +390,36 @@ private:
     [[nodiscard]] ContainerPanelLayout task_panel(const types::Tile& plot) const;
     [[nodiscard]] ContainerPanelLayout corner_task_panel(const types::Tile& plot) const;
     void draw_task_panel(const ContainerPanelLayout& layout);
+    /// One wrapped line of a tutorial panel: the text (already localized and interpolated), the
+    /// palette colour, and the measurement the panel's width and height and the NEXT hit box come
+    /// from - one layout, asked by the draw pass and by the click test.
+    struct TutorialPanelLine {
+        std::string text;
+        u32 color = 0;
+        t2d::TextMetrics metrics{};
+    };
+    /// Where a tutorial panel lands and what it holds: the panel rectangle, the wrapping room, the
+    /// lines in draw order (title, requirement or description, dialog text, NEXT) and, for a dialog
+    /// tutorial whose current text is showing, the clickable rectangle around the blue NEXT line.
+    struct TutorialPanelLayout {
+        t2d::Aabb2 panel{};
+        f32 inner_max = 0.0f;
+        std::vector<TutorialPanelLine> lines;
+        bool has_next = false;
+        t2d::Aabb2 next_hit{};
+    };
+    /// The tutorial panels: one for each plot whose tutorial chain is still running, at the screen
+    /// fraction the tutorial sub-object's ui:: x/y names (0,0 is the top left), showing ``tutorial.title
+    /// current/total``, what the current detector asks for, and the tutorial's description (or, for a
+    /// dialog tutorial, its optional description, current preset text and blue NEXT) - docs/GAME_DESIGN.md
+    /// sections 1.59 and 1.64. Drawn over the layer as the last thing in the overlay. The layout is
+    /// shared with dialog_next_clicked().
+    void draw_tutorial_panels();
+    [[nodiscard]] TutorialPanelLayout tutorial_panel_layout(const types::Tutorial& tutorial) const;
+    /// Consumes a left press at \p point when it lands on the NEXT line of a running dialog tutorial
+    /// (the topmost panel wins): advances that dialog's page and returns true. The press then does
+    /// nothing else - no drag, no selection, no placement and no sidebar or map click.
+    [[nodiscard]] bool dialog_next_clicked(t2d::Vec2 point);
     /// The plot a double click selected, or nullptr when nothing is selected any more - the layer was
     /// rebuilt, the plot there is gone, or it no longer holds anything.
     [[nodiscard]] const types::Tile* selected_plot() const;

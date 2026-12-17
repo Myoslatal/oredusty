@@ -37,6 +37,13 @@ inline constexpr i32 kResearchRowStep = 3;
     return layer_index + 1 >= min_layer;
 }
 
+/// Whether the save has researched the content named \p content. \p kind is a content kind name or
+/// empty: empty means any kind carrying that content name counts. Unknown names/kinds are false.
+/// Reads only the registry and the save's ResearchState - it does not need a ResearchTree to have
+/// been built, so the tutorial system can ask it before the research screen was ever opened.
+[[nodiscard]] bool research_researched(const ContentRegistry& registry, const ResearchState& state,
+                                       std::string_view content, std::string_view kind = {});
+
 /// One research node as the content data declares it, with where the tree put it.
 struct ResearchNode {
     std::string name;              ///< the content name the data refers to it by

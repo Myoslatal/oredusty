@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <format>
+#include <optional>
 #include <utility>
 
 namespace mine {
@@ -87,6 +88,47 @@ struct SavedBuild {
     return const_cast<types::Tile*>(
         task_owner(static_cast<const MineLayer&>(layer), static_cast<const types::Tile&>(plot)));
 }
+
+/// The plot whose tutorial state a TUTS record is about: the plot itself when it carries a tutorial
+/// chain, or the target of a system building that is still being built - a task block being put up has
+/// its tutorial program and state on the target waiting beside the layer (docs/SAVE.md).
+[[nodiscard]] const types::Tile* tutorial_owner(const MineLayer& layer, const types::Tile& plot) {
+    if (plot.has_tutorial_program() && plot.has_tutorial()) return &plot;
+    if (const types::Tile* target = layer.build_target(plot);
+        target != nullptr && target->has_tutorial_program() && target->has_tutorial()) {
+        return target;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] types::Tile* tutorial_owner(MineLayer& layer, types::Tile& plot) {
+    return const_cast<types::Tile*>(
+        tutorial_owner(static_cast<const MineLayer&>(layer), static_cast<const types::Tile&>(plot)));
+}
+
+/// The place_block rule a saved plot came from. A map's tutorial sub-object lives in the layer rules,
+/// not in a PLOT record, so a load matches on the tile layer, the cell, the kind and the content name
+/// (docs/SAVE.md, docs/GAME_DESIGN.md section 1.59).
+[[nodiscard]] const BlockRule* block_rule_for(const LayerRule* rule, i32 layer, GridPos at, ContentKind kind,
+                                              std::string_view content) {
+    if (rule == nullptr) return nullptr;
+    for (const BlockRule& block : rule->blocks) {
+        if (block.layer == layer && block.at.x == at.x && block.at.y == at.y && block.kind == kind &&
+            block.content == content) {
+            return &block;
+        }
+    }
+    return nullptr;
+}
+
+/// One dump_position variable as the TUTS chunk writes it (version 2): the name, the kind (only a
+/// position today) and the cell.
+struct SavedTutorialVariable {
+    std::string name;
+    t2d::u8 kind = 0;
+    t2d::i32 x = 0;
+    t2d::i32 y = 0;
+};
 
 /// One custom-component state record, as the CMPT chunk writes it.
 struct SavedComponent {
@@ -234,6 +276,16 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
                 const types::Task task = owner->task();
                 const t2d::u32 current = static_cast<t2d::u32>(task.current());
                 task_states.write_u32(current);
+                // The current step's stable id: a load finds the step again by it after the content's
+                // tasks were reordered or new ones were added before it (docs/SAVE.md). A completed chain
+                // (or a definition with no task at that index) writes an empty id, which a load reads as
+                // "keep the saved count clamped to the chain".
+                std::string current_id;
+                if (const types::TileDefinition* definition = owner->definition();
+                    definition != nullptr && static_cast<t2d::usize>(current) < definition->tasks.size()) {
+                    current_id = types::task_id(definition->tasks[static_cast<t2d::usize>(current)]);
+                }
+                task_states.write_string(current_id);
                 // The built-in task data is read here the same way PLOT reads the other built-in
                 // component fields: TASK is the task component's other half (docs/SAVE.md).
                 const auto* task_data = static_cast<const runtime::content::TaskData*>(
@@ -263,6 +315,66 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
             }
             file.chunks.push_back(
                 t2d::save::Chunk{game_save_chunk::kTasks, kTasksChunkVersion, task_states.finish()});
+        }
+    }
+
+    // TUTS: how far each tutorial block's tutorial chain has got, and the live state that is not
+    // derivable from the content - the latched detector bits, the judge countdown, each leaf's held
+    // seconds and the dump_position variables (docs/GAME_DESIGN.md sections 1.59 and 1.60, docs/SAVE.md).
+    // Optional: no tutorial block, no chunk.
+    if (layer != nullptr) {
+        Writer tutorial_states;
+        t2d::u32 tutorial_plots = 0;
+        for (const std::unique_ptr<types::Tile>& plot : layer->plots()) {
+            const types::Tile* owner = tutorial_owner(*layer, *plot);
+            if (owner == nullptr || !owner->has_tutorial_program()) continue;
+            if (owner->tutorial().count() == 0) continue;
+            ++tutorial_plots;
+        }
+        if (tutorial_plots > 0) {
+            tutorial_states.write_u32(tutorial_plots);
+            for (t2d::usize index = 0; index < layer->plots().size(); ++index) {
+                const types::Tile* owner = tutorial_owner(*layer, *layer->plots()[index]);
+                if (owner == nullptr || !owner->has_tutorial_program()) continue;
+                const types::Tutorial tutorial = owner->tutorial();
+                const types::TutorialProgram* program = owner->tutorial_program();
+                if (tutorial.count() == 0) continue;
+                const t2d::usize steps = program->steps.size();
+                const t2d::usize current = tutorial.current();
+                tutorial_states.write_u32(static_cast<t2d::u32>(index));
+                tutorial_states.write_u32(static_cast<t2d::u32>(current));
+                // The current tutorial's stable id: empty when every tutorial is done (there is no
+                // current one to find again after the content changed).
+                tutorial_states.write_string(current < steps ? std::string_view(program->steps[current].id)
+                                                             : std::string_view{});
+                tutorial_states.write_u32(static_cast<t2d::u32>(tutorial.latched()));
+                tutorial_states.write_u8(tutorial.judging() ? 1u : 0u);
+                tutorial_states.write_f32(tutorial.judge_elapsed());
+                const t2d::usize elapsed_count =
+                    current < steps ? program->steps[current].leaves.size() : 0u;
+                tutorial_states.write_u32(static_cast<t2d::u32>(elapsed_count));
+                for (t2d::usize leaf = 0; leaf < elapsed_count; ++leaf) {
+                    tutorial_states.write_f32(tutorial.elapsed(leaf));
+                }
+                // TUTS version 2: the block's dump_position variables that hold a value, in slot order.
+                // They belong to the block, so a finished chain writes them too; a slot that was never
+                // set (kTutorialValueNone) is not written.
+                t2d::u32 variable_count = 0;
+                for (t2d::usize slot = 0; slot < tutorial.variable_count(); ++slot) {
+                    if (tutorial.variable(slot).kind != runtime::content::kTutorialValueNone) ++variable_count;
+                }
+                tutorial_states.write_u32(variable_count);
+                for (t2d::usize slot = 0; slot < tutorial.variable_count(); ++slot) {
+                    const runtime::content::TutorialValue value = tutorial.variable(slot);
+                    if (value.kind == runtime::content::kTutorialValueNone) continue;
+                    tutorial_states.write_string(tutorial.variable_name(slot));
+                    tutorial_states.write_u8(static_cast<t2d::u8>(value.kind));
+                    tutorial_states.write_i32(value.x);
+                    tutorial_states.write_i32(value.y);
+                }
+            }
+            file.chunks.push_back(t2d::save::Chunk{game_save_chunk::kTutorials, kTutorialsChunkVersion,
+                                                  tutorial_states.finish()});
         }
     }
 
@@ -374,7 +486,8 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
 }
 
 std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const ContentRegistry& registry,
-                                           const ContentDefinitions& definitions, GameLoadReport* report) {
+                                           const ContentDefinitions& definitions, GameLoadReport* report,
+                                           const LayerRules* layers) {
     if (report != nullptr) {
         report->ok = false;
         report->error.clear();
@@ -593,6 +706,10 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
 
     // --- the layer, rebuilt in the saved order -----------------------------------------------------
     auto layer = std::make_unique<MineLayer>(layer_index, layer_shape, layer_seed);
+    // The layer's rule in the content loaded right now: the map's tutorial sub-objects live there and
+    // were never part of a PLOT record (docs/SAVE.md, docs/GAME_DESIGN.md section 1.59).
+    const LayerRule* layer_rule =
+        layers != nullptr ? layers->at(static_cast<t2d::usize>(layer_index)) : nullptr;
     LayerBuildReport build_report;
     for (std::size_t saved_index = 0; saved_index < saved_plots.size(); ++saved_index) {
         const SavedPlot& saved = saved_plots[saved_index];
@@ -614,6 +731,14 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
         where.anchor = GridPos{saved.x, saved.y};
         where.width = saved.width;
         where.height = saved.height;
+        // The tutorial sub-object is the map's, not the plot record's: hang the chain on the placement
+        // again before it is built, so a task block being built carries it on its target too and the TUTS
+        // chunk below has a program to restore into (docs/SAVE.md, docs/GAME_DESIGN.md section 1.59).
+        if (const BlockRule* block =
+                block_rule_for(layer_rule, where.layer, where.anchor, where.kind, where.name);
+            block != nullptr && block->tutorial.has_value()) {
+            where.tutorial = block->tutorial;
+        }
         const SavedBuild* build = build_for[saved_index];
         types::Tile* plot = nullptr;
         // Where the saved built-in state (ticking, drill, container) goes: a plot placed directly owns
@@ -719,14 +844,17 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
     // the tasks, which is not a reason to lose the whole mine.
     if (const t2d::save::Chunk* task_chunk = file.find(game_save_chunk::kTasks); task_chunk != nullptr) {
         // Version 1 is the old shape (plot index + completed count); version 2 adds the live rate state
-        // - held seconds and the window's deliveries as remaining seconds plus amount. Both are read;
-        // a save written against version 1 comes back with no hold and an empty window, which is what
-        // it meant then (docs/SAVE.md, docs/GAME_DESIGN.md section 1.55).
-        if (task_chunk->version != 1 && task_chunk->version != kTasksChunkVersion) {
-            return refuse(std::format("the TASK chunk is at version {}, and this build reads versions 1 and {}",
+        // - held seconds and the window's deliveries as remaining seconds plus amount; version 3 adds the
+        // current step's stable id. All are read; a save written against version 1 comes back with no
+        // hold and an empty window, which is what it meant then (docs/SAVE.md, docs/GAME_DESIGN.md
+        // section 1.55).
+        if (task_chunk->version != 1 && task_chunk->version != 2 &&
+            task_chunk->version != kTasksChunkVersion) {
+            return refuse(std::format("the TASK chunk is at version {}, and this build reads versions 1, 2 and {}",
                                       task_chunk->version, kTasksChunkVersion));
         }
         const bool live_state = task_chunk->version >= 2;
+        const bool has_task_id = task_chunk->version >= 3;
         Reader reader(task_chunk->payload);
         t2d::u32 count = 0;
         if (!reader.read_u32(count)) {
@@ -738,6 +866,12 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
             t2d::u32 plot_index = 0;
             t2d::u32 completed = 0;
             if (!reader.read_u32(plot_index) || !reader.read_u32(completed)) {
+                return refuse(std::format("a TASK record cannot be read: {}", reader.error()));
+            }
+            // Version 3 names the current step: the id it was saved under, empty when the chain was
+            // complete. A longer string than a task id may be is not something this game wrote.
+            std::string current_id;
+            if (has_task_id && !reader.read_string(current_id, types::kMaxTaskIdBytes)) {
                 return refuse(std::format("a TASK record cannot be read: {}", reader.error()));
             }
             t2d::f32 held = 0.0f;
@@ -796,7 +930,34 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
                 window_entries.emplace_back(remaining, amount);
             }
             const t2d::usize total = plot->task().count();
-            if (static_cast<t2d::usize>(completed) > total) {
+            // A version 3 save names the current step by its stable id, so reordering the content's
+            // tasks or adding steps before it does not resume the player on the wrong step. A save
+            // with no id (v1/v2, or a chain that was already complete) keeps its completed count,
+            // clamped to the chain the content has now, with the warning that always said so.
+            if (has_task_id && !current_id.empty()) {
+                const types::TileDefinition* definition = plot->definition();
+                t2d::usize found = total;
+                if (definition != nullptr) {
+                    for (t2d::usize step = 0; step < definition->tasks.size(); ++step) {
+                        if (types::task_id(definition->tasks[step]) == current_id) {
+                            found = step;
+                            break;
+                        }
+                    }
+                }
+                if (found < total) {
+                    completed = static_cast<t2d::u32>(found);
+                } else {
+                    completed = static_cast<t2d::u32>(completed) > total
+                                    ? static_cast<t2d::u32>(total)
+                                    : completed;
+                    if (report != nullptr) {
+                        report->warnings.push_back(std::format(
+                            "the task '{}' this save names is not in the content any more; resuming at step {}",
+                            current_id, completed));
+                    }
+                }
+            } else if (static_cast<t2d::usize>(completed) > total) {
                 if (report != nullptr) {
                     report->warnings.push_back(std::format(
                         "plot '{}' at {},{} says {} task(s) are done, and this build gives it {}; the count "
@@ -844,6 +1005,201 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
     // target of a task block that is still being built - so a load and a live play agree about the box.
     for (const std::unique_ptr<types::Tile>& plot : layer->plots()) {
         if (types::Tile* owner = task_owner(*layer, *plot); owner != nullptr) (void)owner->run_tasks();
+    }
+
+    // --- TUTS: how far each tutorial block's tutorial chain had got ---------------------------------
+    // Optional: a save with no tutorial block has none, and a save written before tutorials existed
+    // starts every tutorial at 0 (docs/GAME_DESIGN.md section 1.59, docs/SAVE.md). The program itself is
+    // not in the save: it was matched from the layer rules when the plots were placed, so a record is
+    // restored into the program the content has now, found by the tutorial's stable id.
+    if (const t2d::save::Chunk* tutorial_chunk = file.find(game_save_chunk::kTutorials);
+        tutorial_chunk != nullptr) {
+        if (tutorial_chunk->version != 1u && tutorial_chunk->version != kTutorialsChunkVersion) {
+            return refuse(std::format("the TUTS chunk is at version {}, and this build reads versions 1 and {}",
+                                      tutorial_chunk->version, kTutorialsChunkVersion));
+        }
+        Reader reader(tutorial_chunk->payload);
+        t2d::u32 count = 0;
+        if (!reader.read_u32(count)) {
+            return refuse(std::format("the TUTS chunk cannot be read: {}", reader.error()));
+        }
+        if (static_cast<t2d::usize>(count) > layer->plots().size()) {
+            return refuse(std::format("the TUTS chunk claims {} records, and the save has {} plots", count,
+                                      layer->plots().size()));
+        }
+        std::vector<bool> seen(layer->plots().size(), false);
+        for (t2d::u32 record = 0; record < count; ++record) {
+            t2d::u32 plot_index = 0;
+            t2d::u32 current = 0;
+            std::string tutorial_id;
+            t2d::u32 latched = 0;
+            t2d::u8 judging = 0;
+            t2d::f32 judge_elapsed = 0.0f;
+            t2d::u32 elapsed_count = 0;
+            if (!reader.read_u32(plot_index) || !reader.read_u32(current) ||
+                !reader.read_string(tutorial_id, runtime::content::kMaxTutorialIdBytes) ||
+                !reader.read_u32(latched) || !reader.read_u8(judging) || !reader.read_f32(judge_elapsed) ||
+                !reader.read_u32(elapsed_count)) {
+                return refuse(std::format("a TUTS record cannot be read: {}", reader.error()));
+            }
+            if (elapsed_count > runtime::content::kMaxTutorialLeaves) {
+                return refuse(std::format("the TUTS record for plot {} holds {} elapsed times, and a "
+                                          "tutorial has at most {} leaves",
+                                          plot_index, elapsed_count, runtime::content::kMaxTutorialLeaves));
+            }
+            std::vector<t2d::f32> elapsed;
+            elapsed.reserve(elapsed_count);
+            for (t2d::u32 leaf = 0; leaf < elapsed_count; ++leaf) {
+                t2d::f32 seconds = 0.0f;
+                if (!reader.read_f32(seconds)) {
+                    return refuse(std::format("a TUTS record cannot be read: {}", reader.error()));
+                }
+                elapsed.push_back(seconds);
+            }
+            // Version 2 adds the block's dump_position variables: count, then name / kind / x / y per
+            // set variable. A version 1 record has none.
+            std::vector<SavedTutorialVariable> variables;
+            if (tutorial_chunk->version >= 2u) {
+                t2d::u32 variable_count = 0;
+                if (!reader.read_u32(variable_count)) {
+                    return refuse(std::format("a TUTS record cannot be read: {}", reader.error()));
+                }
+                if (variable_count > runtime::content::kMaxTutorialVariables) {
+                    return refuse(std::format(
+                        "the TUTS record for plot {} holds {} variables, and a tutorial block has at most {}",
+                        plot_index, variable_count, runtime::content::kMaxTutorialVariables));
+                }
+                variables.reserve(variable_count);
+                for (t2d::u32 variable_index = 0; variable_index < variable_count; ++variable_index) {
+                    SavedTutorialVariable variable;
+                    if (!reader.read_string(variable.name, runtime::content::kMaxTutorialVariableNameBytes) ||
+                        !reader.read_u8(variable.kind) || !reader.read_i32(variable.x) ||
+                        !reader.read_i32(variable.y)) {
+                        return refuse(std::format("a TUTS record cannot be read: {}", reader.error()));
+                    }
+                    variables.push_back(std::move(variable));
+                }
+            }
+            if (static_cast<t2d::usize>(plot_index) >= layer->plots().size()) {
+                return refuse(std::format("the TUTS chunk names plot {}, and the save has {} plots", plot_index,
+                                          layer->plots().size()));
+            }
+            if (seen[plot_index]) {
+                return refuse(std::format("the TUTS chunk names plot {} twice", plot_index));
+            }
+            seen[plot_index] = true;
+            if (judging > 1u) {
+                return refuse(std::format("the TUTS record for plot {} says judging is {}, and it is 0 or 1",
+                                          plot_index, static_cast<unsigned>(judging)));
+            }
+            if (!std::isfinite(judge_elapsed) || judge_elapsed < 0.0f) {
+                return refuse(std::format("the TUTS record for plot {} says {} second(s) of judge time, and a "
+                                          "judge time is a finite time that cannot be negative",
+                                          plot_index, judge_elapsed));
+            }
+            for (const t2d::f32 seconds : elapsed) {
+                if (!std::isfinite(seconds) || seconds < 0.0f) {
+                    return refuse(std::format("the TUTS record for plot {} says {} second(s) of elapsed time, "
+                                              "and an elapsed time is finite and cannot be negative",
+                                              plot_index, seconds));
+                }
+            }
+            for (t2d::usize variable_index = 0; variable_index < variables.size(); ++variable_index) {
+                const SavedTutorialVariable& variable = variables[variable_index];
+                if (!types::tutorial_variable_name_valid(variable.name)) {
+                    return refuse(std::format(
+                        "the TUTS record for plot {} names variable '{}', and a variable name is 1..{} "
+                        "characters of ASCII letters, digits or '_', starting with a letter or '_'",
+                        plot_index, variable.name, runtime::content::kMaxTutorialVariableNameBytes));
+                }
+                if (variable.kind != runtime::content::kTutorialValuePosition) {
+                    return refuse(std::format(
+                        "the TUTS record for plot {} says variable '{}' has kind {}, and this build reads "
+                        "kind {} (position)",
+                        plot_index, variable.name, static_cast<unsigned>(variable.kind),
+                        static_cast<unsigned>(runtime::content::kTutorialValuePosition)));
+                }
+                for (t2d::usize earlier = 0; earlier < variable_index; ++earlier) {
+                    if (variables[earlier].name == variable.name) {
+                        return refuse(std::format("the TUTS record for plot {} names variable '{}' twice",
+                                                  plot_index, variable.name));
+                    }
+                }
+            }
+            types::Tile* owner = tutorial_owner(*layer, *layer->plots()[plot_index].get());
+            if (owner == nullptr || !owner->has_tutorial_program() || owner->tutorial().count() == 0) {
+                if (report != nullptr) {
+                    report->warnings.push_back(std::format(
+                        "the TUTS record for plot {} names a plot that no longer carries a tutorial; skipped",
+                        plot_index));
+                }
+                continue;
+            }
+            const types::TutorialProgram* program = owner->tutorial_program();
+            const t2d::usize total = program->steps.size();
+            t2d::u32 resolved = current < total ? current : static_cast<t2d::u32>(total);
+            bool by_id = false;
+            if (!tutorial_id.empty()) {
+                for (t2d::usize step = 0; step < total; ++step) {
+                    if (program->steps[step].id == tutorial_id) {
+                        resolved = static_cast<t2d::u32>(step);
+                        by_id = true;
+                        break;
+                    }
+                }
+                if (!by_id && report != nullptr) {
+                    report->warnings.push_back(std::format(
+                        "the tutorial '{}' this save names is no longer defined; resuming at step {}",
+                        tutorial_id, resolved));
+                }
+            }
+            if (current > total && !by_id && report != nullptr) {
+                report->warnings.push_back(std::format(
+                    "the TUTS record for plot {} says {} tutorial(s) are done, and this build gives it {}; "
+                    "the count is clamped",
+                    plot_index, current, total));
+            }
+            types::Tutorial tutorial = owner->tutorial();
+            if (resolved >= total) {
+                // Every tutorial is done: the chain is complete, whatever progress the record carried.
+                tutorial.restore(static_cast<t2d::u32>(total), 0, false, 0.0f, {});
+            } else if (by_id) {
+                const t2d::usize leaves = program->steps[resolved].leaves.size();
+                if (elapsed.size() == leaves) {
+                    // The tutorial found by id has the same shape it was saved with: its own state comes
+                    // back. A tutorial with no judge delay can never be judging, so that timer is dropped.
+                    const bool has_judge = program->steps[resolved].judge > 0.0f;
+                    tutorial.restore(resolved, latched, has_judge && judging != 0,
+                                     has_judge ? judge_elapsed : 0.0f, elapsed);
+                } else {
+                    if (report != nullptr) {
+                        report->warnings.push_back(std::format(
+                            "the tutorial '{}' changed shape; its progress restarted", tutorial_id));
+                    }
+                    tutorial.restore(resolved, 0, false, 0.0f, {});
+                }
+            } else {
+                // No id to find (the saved chain was complete but the content grew, or the id is gone):
+                // resume at the resolved index with clean state (docs/SAVE.md).
+                tutorial.restore(resolved, 0, false, 0.0f, {});
+            }
+            // The block's variables come back by name, independently of how the chain itself resolved:
+            // a reordered chain keeps its variable, and a variable the content no longer declares is
+            // dropped with a warning (docs/GAME_DESIGN.md section 1.60, docs/SAVE.md).
+            for (const SavedTutorialVariable& variable : variables) {
+                const std::optional<t2d::usize> slot = tutorial.find_variable(variable.name);
+                if (!slot.has_value()) {
+                    if (report != nullptr) {
+                        report->warnings.push_back(std::format(
+                            "the tutorial variable '{}' is no longer defined; dropped", variable.name));
+                    }
+                    continue;
+                }
+                tutorial.set_variable(*slot, runtime::content::TutorialValue{
+                                                  runtime::content::kTutorialValuePosition, variable.x, variable.y});
+            }
+        }
+        if (!reader.empty()) return refuse("the TUTS chunk has bytes after its last record");
     }
 
     // --- CMPT: custom component state, if this save has any -----------------------------------------

@@ -4,7 +4,7 @@
 # tile_type 仍选同一个内置 task_block 类型（Task + Container + Click + Drag + Preview + Building）。
 # 它只用于截图与无头冒烟，不进游戏本体内容。
 #
-# tasks:: feed 是一个 rate 任务：stone 至少 3 件/秒、窗口 5 秒，窗口内累计要到 ceil(3*5)=15 件；
+# tasks:: feed 是一个 rate 任务（带稳定 id "feed_stone"）：stone 至少 3 件/秒、窗口 5 秒，窗口内累计要到 ceil(3*5)=15 件；
 # 再加 hold:2 —— 这个条件还要**连续保持 2 秒**才完成（条件不成立立刻归零）。完成时正好消费 15 件，
 # 多出来的留在容器里。demo 的三层分别演示：10 件（条件不成立）、15 件（条件成立、约 2 秒后自动完成）、
 # 20 件（条件成立、用于“持续中”的截图）。
@@ -19,6 +19,7 @@ machine::
             height:1
         tasks::
             feed::
+                id:"feed_stone"
                 type:"rate"
                 item:"stone"
                 rate:3

@@ -28,9 +28,11 @@
 //                     layer:0               #   which tile layer it sits on (default 0)
 //                     x:4                   #   the cell it sits on: its column ...
 //                     y:8                   #   ... and its row
-//                     subobject::           #   what it is created holding
+//                     subobject::           #   the sub-objects it is created with; either or both
 //                         container::       #     a container sub-object ...
 //                             items:["stone",100,"chunk",5]   # ... with these slots: name, count, name, count
+//                         tutorial::        #     a tutorial chain for a task block: tutorials in order,
+//                             ...           #     each with id, description, detector and judge/retry/on_fail
 //
 // A layer's **creators run in a fixed order**, whatever order the file writes them in: the floor
 // creator first, then the scatters in file order. That is what lets a scatter ask what the floor of a
@@ -80,7 +82,8 @@
 
 namespace mine {
 
-/// One block a layer places at a fixed cell, and what it starts holding.
+/// One block a layer places at a fixed cell, what it starts holding, and the tutorial chain it starts
+/// with.
 struct BlockRule {
     std::string name;                ///< what a message about it calls it
     ContentKind kind = ContentKind::Structure;
@@ -88,6 +91,10 @@ struct BlockRule {
     i32 layer = 0;                   ///< the tile layer it sits on
     GridPos at{};                    ///< the cell it sits on
     std::vector<ContentStack> holds; ///< container slots, in the order the file writes them
+    /// The tutorial chain of a tutorial:: sub-object, in the order the file writes the tutorials. Absent
+    /// for a block that does not declare one - the plot then has the tutorial component but no chain and
+    /// shows no tutorial (docs/GAME_DESIGN.md section 1.59).
+    std::optional<types::TutorialRule> tutorial;
 };
 
 /// One rule of a layer's floor creator: what it paints.

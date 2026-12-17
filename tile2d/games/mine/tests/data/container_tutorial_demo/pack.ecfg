@@ -1,0 +1,16 @@
+# 教程第三种检测器 op:"container"（container 对象跟踪，经变量选择方块）的演示/冒烟内容包
+# （docs/GAME_DESIGN.md §1.61）。
+#
+# 它给故事**加两层**（排在游戏本体 layer:: entrance:: 之后 → index 1、2）：层 1 container_add_showcase
+# （track:"add"：把一块石头放进在建的 crate）与层 2 container_count_showcase（track:"count"：
+# 让 crate 里有 5 块石头）。两层布局相同：16x9、三层瓦片层、泥地地板；层 2 (5,4) 石头仓库装 10 石、
+# 层 1 (9,4) 石头矿、层 2 (9,4) 石头钻头（直接放在矿上，每秒产一块石头掉落物）、层 2 (7,1) 2x1 任务方块。
+# 内容新增一个可建造的仓库 warehouse:: crate（2 石、1 秒、storage 分类、新存档默认解锁），贴图
+# art/crate.png 就是本体的石头仓库图；其余内容点本体已有的。不进游戏本体。
+#
+# 用法：--content games/mine/tests/data/container_tutorial_demo --world story --world-view 1 --mine-layer 1
+# （层 2 用 --mine-layer 2）。流程：双击 (5,4) 仓库选中并付钱 → 按 B → 在 STORAGE 里选 crate → 点空地
+# 建造（如 (7,4)）→ 建好后第 2 条面板要求 ADD STONE TO THE CONTAINER / HAVE 5 STONE IN THE CONTAINER。
+id:"container_tutorial_demo"
+name:"Container tutorial demo"
+version:"0.1"

@@ -233,6 +233,24 @@ f32 Tile::now_seconds() const {
     return owner_ != nullptr ? owner_->clock_seconds() : 0.0f;
 }
 
+bool Tile::has_tutorial() const {
+    return has_component(runtime::content::kTutorialComponent);
+}
+
+void Tile::set_tutorial_program(std::shared_ptr<const TutorialProgram> program) {
+    tutorial_program_ = std::move(program);
+}
+
+const runtime::content::TutorialFunctions* Tile::tutorial_functions() const {
+    return static_cast<const runtime::content::TutorialFunctions*>(
+        interface(runtime::content::kTutorialComponent, runtime::content::kTutorialInterface));
+}
+
+Tutorial Tile::tutorial() const {
+    return Tutorial(const_cast<void*>(instance(runtime::content::kTutorialComponent)), tutorial_program_.get(),
+                    tutorial_functions());
+}
+
 void Tile::note_delivery(ContentKind kind, ContentId id, usize count) {
     const runtime::content::TaskFunctions* functions = task_functions();
     if (functions == nullptr || count == 0) return;

@@ -1,0 +1,63 @@
+# 教程 build 检测器演示包的一层：16x9、三层瓦片层，地板 dirt（层 0）、(9,4) 石头矿（层 1）、
+# (5,4) 装着 10 块石头的石头仓库（层 2）、(7,1) 的 2x1 任务方块（层 2，占 (7,1)-(8,1)）。
+#
+# 任务方块的 tutorial:: 子对象挂两条教程（按文件顺序推进）：
+#   build_drill：op:"build" 监听建造完成的石头钻头（kind drill + content stone），把建造位置存进
+#                变量 built_at（dump_position:"built_at"）；
+#   centred：按 C 单点；描述用 {built_at} 引用变量，面板里插值为 (9, 4)。
+# 描述是字面英文（不在字符串表里的描述原样显示，插值在本地化之后）；需求文案由
+# tutorial.requirement.build + 内容显示名生成：content.name.drill.stone 没有，回退到
+# content.name.stone = "STONE"/"石头"，所以面板要求显示 BUILD STONE / 建造 石头。
+
+layer::
+    build_tutorial_showcase::
+        size::
+            width:16
+            height:9
+            tile_layers:3
+        floor::
+            layer:0
+            full_flash:"dirt"
+        place_block::
+            bank::
+                kind:"warehouse"
+                content:"stone"
+                layer:2
+                x:5
+                y:4
+                subobject::
+                    container::
+                        items:["stone",10]
+            vein::
+                kind:"ore"
+                content:"stone"
+                layer:1
+                x:9
+                y:4
+            block::
+                kind:"structure"
+                content:"task_block"
+                layer:2
+                x:7
+                y:1
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            build_drill::
+                                id:"build_drill"
+                                description:"Double-click the stone warehouse, press B, pick the stone drill and place it on the stone ore."
+                                detector::
+                                    op:"build"
+                                    kind:"drill"
+                                    content:"stone"
+                                    dump_position:"built_at"
+                            centred::
+                                id:"centred"
+                                description:"Drill built at {built_at}. Press C to centre the view."
+                                detector::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"

@@ -33,6 +33,7 @@
 #include <mine/quadtree.h>
 #include <mine/registry.h>
 #include <mine/types/content_stack.h>
+#include <mine/types/tutorial.h>
 #include <mine/types/types.h>
 
 #include <t2d/core/math2d.h>
@@ -83,6 +84,10 @@ struct PlacedContent {
     /// What the plot is created **holding**: the starting slots of a container sub-object, in file order.
     /// Empty for a plot that starts empty, which is every placement that does not say otherwise.
     std::vector<ContentStack> holds{};
+    /// The tutorial chain the map's place_block attached (a tutorial:: sub-object, docs/GAME_DESIGN.md
+    /// section 1.59), in file order. Absent for a placement that says nothing about tutorials; a plot
+    /// with no tutorial component that is given one is reported and placed without it.
+    std::optional<types::TutorialRule> tutorial;
 };
 
 /// What a layer is, before it exists: the shape of its map, and the content that goes in it.
@@ -181,6 +186,9 @@ public:
     static constexpr f32 kDropMergeRadius = 0.75f;
 
     MineLayer(i32 index, LayerShape shape, u64 seed);
+    /// Removes the layer's internal build.completed listener from its event table (the table may
+    /// outlive the layer: the whole game's table does).
+    ~MineLayer();
 
     // --- what it is -------------------------------------------------------------------------------
     [[nodiscard]] i32 index() const { return index_; }
@@ -250,6 +258,9 @@ public:
     [[nodiscard]] EventTable& events() { return *events_; }
     [[nodiscard]] const EventTable& events() const { return *events_; }
     /// Makes this layer fire on \p events instead of its own table. \p events null keeps the layer's own.
+    /// The layer's internal build.completed listener moves to the new table (it is removed from the
+    /// old one and submitted to the new one), and builds it had collected not yet handed to the
+    /// tutorials are dropped: the old table's events do not follow the layer into a new table.
     void use_events(std::shared_ptr<EventTable> events);
 
     // --- the two passes ---------------------------------------------------------------------------
@@ -261,6 +272,18 @@ public:
     /// the saving for the many; entities are walked and each one decides, because a cadence belongs to
     /// the thing that owns it and there are few entities next to the plots (types/entity.h).
     usize tick(f32 delta_seconds);
+
+    // --- tutorials ---------------------------------------------------------------------------------
+    /// Advances every tutorial block's tutorial system by the frame: the tutorial sub-object's detector
+    /// expression is evaluated against \p input (types/tutorial_input.h) plus the build.completed events
+    /// the layer heard since the previous call (its internal listener's inbox; docs/GAME_DESIGN.md
+    /// section 1.60), and its judge/retry/on_fail rules run (types/tutorial.h). The app builds the input
+    /// once per frame from the keyboard and calls this after tick(); it is deliberately NOT part of
+    /// tick() and does not change what tick() returns - a tutorial watching keys is not a plot taking a
+    /// turn (docs/GAME_DESIGN.md section 1.59). The collected build events are handed to this call as one
+    /// batch and the inbox is cleared afterwards whether or not anything consumed it. Returns how many
+    /// tutorial events happened (an advance, a retry, a branch or a failure; a plain frame counts 0).
+    usize tick_tutorials(const types::TutorialInput& input, f32 delta_seconds);
 
     // --- what is where ----------------------------------------------------------------------------
     /// What the grid says is on \p cell of \p layer: four bytes, no walk.
@@ -411,6 +434,13 @@ private:
     /// Fires kBuildCompletedEvent for \p plot: the target's content name and the build's anchor cell.
     /// The system building is still on the cells while the triggers run (finish_sys_building follows).
     void fire_build_completed(types::Tile& plot);
+    /// The layer's internal build.completed listener (a ContextInfoTrigger with the layer as context):
+    /// forwards to on_build_completed_event.
+    static void on_build_completed_trigger(void* context, std::string_view info, GridPos position);
+    /// Records one build.completed event in tutorial_builds_: the content name, the kind when this
+    /// layer can name it (its own system building at \p position is building that content), and the
+    /// cell. An event fired directly on the table has no such target, so its kind stays empty.
+    void on_build_completed_event(std::string_view info, GridPos position);
     /// Turns the system building \p plot into the target it was building, in place: same serial, same
     /// cells, same chunk index. The target joins the tick and task lists it belongs in.
     void finish_sys_building(types::Tile* plot);
@@ -446,6 +476,15 @@ private:
     /// them the frame's time. The target of each one waits in build_targets_ until the sweep finishes.
     std::vector<types::Tile*> sys_buildings_;
     std::unordered_map<const types::Tile*, PendingBuild> build_targets_;
+    /// One build.completed event heard since the previous tutorial tick: what was built, the kind when
+    /// the layer can name it (empty for an event fired directly on the table) and where.
+    struct PendingTutorialBuild {
+        std::string content;
+        std::string kind;
+        GridPos at{};
+    };
+    /// Builds heard since the last tick_tutorials: handed to that call as one batch, then cleared.
+    std::vector<PendingTutorialBuild> tutorial_builds_;
     /// The event table this layer fires kBuildCompletedEvent on. Its own until a mine shares its table.
     std::shared_ptr<EventTable> events_ = std::make_shared<EventTable>();
     usize mirrored_ = 0;

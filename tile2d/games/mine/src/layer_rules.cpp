@@ -430,12 +430,22 @@ std::optional<BlockRule> read_block_rule(std::string_view layer_name, const t2d:
         }
         if (field.key() == "subobject") {
             if (!field.is_table()) {
-                return fail(about("takes a table of sub-objects (subobject:: container:: items:[...])"));
+                return fail(about("takes a table of sub-objects (subobject:: container:: ... or tutorial:: ...)"));
             }
             for (const t2d::EcfgValue& part : field.children()) {
+                if (part.key() == "tutorial") {
+                    // A tutorial chain: the same reader the tutorial component's program is built from
+                    // (types/tutorial.h); its own message already says "tutorial: ...".
+                    std::string tutorial_error;
+                    std::optional<types::TutorialRule> parsed = types::read_tutorial_rule(part, &tutorial_error);
+                    if (!parsed.has_value()) return fail(about(tutorial_error));
+                    rule.tutorial = std::move(*parsed);
+                    continue;
+                }
                 if (part.key() != "container") {
-                    return fail(about(std::format("has a sub-object '{}', and the only one there is is container",
-                                                  part.key())));
+                    return fail(about(std::format(
+                        "has a sub-object '{}', and the sub-objects there are container and tutorial",
+                        part.key())));
                 }
                 if (!part.is_table()) {
                     return fail(about("takes a table for its container (container:: items:[...])"));
@@ -587,6 +597,7 @@ LayerGenerator story_layer_generator(const LayerRules& rules, LayerShape fallbac
             where.layer = block.layer;
             where.anchor = block.at;
             where.holds = block.holds;
+            where.tutorial = block.tutorial;
             spec.content.push_back(std::move(where));
             taken[static_cast<usize>(block.layer) * cells + cell] = 1;
         }

@@ -1,0 +1,61 @@
+# 教程演示包的一层：一张 16x9 的地图，中间 (7,4) 放一块 2x1 任务方块，它的 tutorial:: 子对象挂着三条
+# 教程（按文件顺序推进）：按 B、长按 Space 一秒、A 或 D 二选一（judge 0.6 秒确认，失败重试）。
+#
+# ui:: x:0.02 y:0.10 是面板左上角相对屏幕的位置（0..1，左上角为原点）：默认的左上角，层标签下方。
+# 描述是字面英文：演示“不在字符串表里的描述原样显示”（引擎字符串表 entry 才本地化）。
+# 第三条的 xor 需求文案由 tutorial.requirement.xor 生成（EN "ONLY ONE OF: ..."，中文
+# "只完成其中一个：..."，绝不出现 XOR/异或 字样）。
+
+layer::
+    tutorial_showcase::
+        size::
+            width:16
+            height:9
+            tile_layers:3
+        floor::
+            layer:0
+            full_flash:"dirt"
+        place_block::
+            block::
+                kind:"structure"
+                content:"task_block"
+                layer:2
+                x:7
+                y:4
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            warm_up::
+                                id:"warm_up"
+                                description:"Press B to warm up."
+                                detector::
+                                    op:"key"
+                                    key:"B"
+                                    trigger:"press"
+                            hold_space::
+                                id:"hold_space"
+                                description:"Hold Space for one second."
+                                detector::
+                                    op:"key"
+                                    key:"Space"
+                                    trigger:"hold"
+                                    time:1.0
+                            choose_one::
+                                id:"choose_one"
+                                description:"Press A or D — only one of them counts."
+                                judge:0.6
+                                retry:true
+                                detector::
+                                    op:"xor"
+                                    detectors::
+                                        a::
+                                            op:"key"
+                                            key:"A"
+                                            trigger:"press"
+                                        d::
+                                            op:"key"
+                                            key:"D"
+                                            trigger:"press"

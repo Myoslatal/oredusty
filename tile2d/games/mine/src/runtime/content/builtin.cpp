@@ -69,6 +69,7 @@ bool register_builtin_content(ComponentRegistry& components, TileTypeRegistry& t
     const InterfaceBinding sys_building_binding{kSysBuildingInterface, &kSysBuildingFunctions};
     const InterfaceBinding drill_binding{kDrillInterface, &kDrillFunctions};
     const InterfaceBinding task_binding{kTaskInterface, &kTaskFunctions};
+    const InterfaceBinding tutorial_binding{kTutorialInterface, &kTutorialFunctions};
 
     register_component(
         component_desc<ContainerData>(kContainerComponent, "container", &container_binding, 1));
@@ -84,26 +85,33 @@ bool register_builtin_content(ComponentRegistry& components, TileTypeRegistry& t
     // The task chain: its table reads the shared steps and the plot's own completed count (components.h,
     // docs/GAME_DESIGN.md section 1.52).
     register_component(component_desc<TaskData>(kTaskComponent, "task", &task_binding, 1));
+    // The tutorial subobject: its table evaluates the detector expression and runs the judge/retry/
+    // on_fail rules; the definition is the parsed program the block carries (docs/GAME_DESIGN.md
+    // section 1.59).
+    register_component(
+        component_desc<TutorialData>(kTutorialComponent, "tutorial", &tutorial_binding, 1));
 
     // Which components a built-in tile is made of. Floors and ore are scenery with a picture; a
     // warehouse is the three halves it acts through plus the picture; a drill adds a cadence and the
-    // machine itself. The task block is a 2x1 container with a task chain in it: a click opens its
-    // panel, drag brings items in, and the task half turns those items into progress. The arrays only
-    // have to live for the registration call. A plot that is going up is not one of these at all: it is
-    // the built-in system building until its sweep ends (docs/GAME_DESIGN.md section 1.57).
+    // machine itself. The task block is a 2x1 container with a task chain and a tutorial detector in
+    // it: a click opens its panel, drag brings items in, the task half turns those items into progress
+    // and the tutorial half watches the keyboard. The arrays only have to live for the registration
+    // call. A plot that is going up is not one of these at all: it is the built-in system building
+    // until its sweep ends (docs/GAME_DESIGN.md sections 1.57 and 1.59).
     const ComponentTypeId floor_components[] = {kPreviewComponent};
     const ComponentTypeId ore_components[] = {kPreviewComponent};
     const ComponentTypeId warehouse_components[] = {kContainerComponent, kClickComponent, kDragComponent,
                                                     kPreviewComponent};
     const ComponentTypeId drill_components[] = {kTickerComponent, kPreviewComponent, kDrillComponent};
-    const ComponentTypeId task_block_components[] = {kTaskComponent, kContainerComponent, kClickComponent,
+    const ComponentTypeId task_block_components[] = {kTaskComponent, kTutorialComponent,
+                                                     kContainerComponent, kClickComponent,
                                                      kDragComponent, kPreviewComponent};
     register_tile(tile_desc(kFloorTileType, "floor", floor_components, 1, &kFloorTileFunctions));
     register_tile(tile_desc(kOreTileType, "ore", ore_components, 1, &kOreTileFunctions));
     register_tile(
         tile_desc(kWarehouseTileType, "warehouse", warehouse_components, 4, &kWarehouseTileFunctions));
     register_tile(tile_desc(kDrillTileType, "drill", drill_components, 3, &kDrillTileFunctions));
-    register_tile(tile_desc(kTaskBlockTileType, "task_block", task_block_components, 5,
+    register_tile(tile_desc(kTaskBlockTileType, "task_block", task_block_components, 6,
                             &kTaskBlockTileFunctions));
     // The system building is a plot of its own built-in type, made of the one component that times it.
     // No content entry names this type; the layer builds it from the library's own definition.
@@ -116,7 +124,8 @@ bool register_builtin_content(ComponentRegistry& components, TileTypeRegistry& t
 bool is_builtin_component(ComponentTypeId type_id) {
     return type_id == kContainerComponent || type_id == kClickComponent || type_id == kDragComponent ||
            type_id == kTickerComponent || type_id == kPreviewComponent ||
-           type_id == kSysBuildingComponent || type_id == kDrillComponent || type_id == kTaskComponent;
+           type_id == kSysBuildingComponent || type_id == kDrillComponent ||
+           type_id == kTaskComponent || type_id == kTutorialComponent;
 }
 
 u32 settle_tasks(ObjectData& object, f32 now) {

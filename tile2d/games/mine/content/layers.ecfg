@@ -15,6 +15,8 @@
 # 一开始装着 10 块石头：入口处就有一个能存东西的地方，玩家不用先自己攒一个。仓库右边 (52,50) 再放一座
 # 2×1 的任务方块（占 (52,50)-(53,50)）：它由这一层的层数据放下，**不能被玩家建造**——它没有 building::，
 # 不进建造栏、也没有解锁行；任务系统以后实现（docs/GAME_DESIGN.md §1.51）。
+# 它的 subobject:: 里还挂了一条教程链（tutorial::，docs/GAME_DESIGN.md §1.59）：按 B、长按 W 一秒、
+# 然后 C 与 = 一起按，三条按文件顺序推进；描述用 assets/text/ui.ecfg 里的 tutorial.* 键。
 
 layer::
     entrance::
@@ -41,6 +43,41 @@ layer::
                 layer:2
                 x:52
                 y:50
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            press_b::
+                                id:"press_b"
+                                description:"tutorial.press_b.description"
+                                detector::
+                                    op:"key"
+                                    key:"B"
+                                    trigger:"press"
+                            hold_w::
+                                id:"hold_w"
+                                description:"tutorial.hold_w.description"
+                                detector::
+                                    op:"key"
+                                    key:"W"
+                                    trigger:"hold"
+                                    time:1.0
+                            centre_and_zoom::
+                                id:"centre_and_zoom"
+                                description:"tutorial.centre_zoom.description"
+                                detector::
+                                    op:"and"
+                                    detectors::
+                                        centre::
+                                            op:"key"
+                                            key:"C"
+                                            trigger:"press"
+                                        zoom::
+                                            op:"key"
+                                            key:"Equal"
+                                            trigger:"press"
         scatter::
             stone::
                 kind:"ore"

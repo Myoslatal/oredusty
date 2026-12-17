@@ -1200,6 +1200,18 @@ T2D_TEST(the_games_own_story_layer_is_the_first_one_and_the_fixture_follows_it) 
     // The chain the designer bound to it: two deliver steps for stone (10, then 25). It starts at the
     // first step with nothing done, and ten stone put in its container settles that first step -
     // delivering consumes exactly what the step asks for (docs/GAME_DESIGN.md section 1.52).
+    // The tutorial chain the same map data hangs on the block (docs/GAME_DESIGN.md section 1.59):
+    // three tutorials in file order, the panel at the top-left screen fraction, the detector's text.
+    T2D_CHECK(task_block->has_tutorial());
+    T2D_CHECK(task_block->has_tutorial_program());
+    const Tutorial tutorial = task_block->tutorial();
+    T2D_CHECK(tutorial.valid());
+    T2D_CHECK_EQ(tutorial.count(), 3u);
+    T2D_CHECK_EQ(tutorial.current(), 0u);
+    T2D_CHECK_EQ(tutorial.id(), std::string_view("press_b"));
+    T2D_CHECK_EQ(tutorial.description(), std::string_view("tutorial.press_b.description"));
+    T2D_CHECK_NEAR(tutorial.ui_x(), 0.02f, 1e-6f);
+    T2D_CHECK_NEAR(tutorial.ui_y(), 0.10f, 1e-6f);
     T2D_CHECK(task_block->has_task());
     const Task task = task_block->task();
     T2D_CHECK(task.valid());
@@ -1383,7 +1395,7 @@ T2D_TEST(a_place_block_that_is_not_a_placement_is_refused) {
              "            start::\n                kind:\"warehouse\"\n                content:\"stone\"\n"
              "                x:4\n                y:8\n                subobject::\n"
              "                    socket::\n"),
-         "only one there is is container"},
+         "the sub-objects there are container and tutorial"},
         // A count that is not a count.
         {layer_with(
              "            start::\n                kind:\"warehouse\"\n                content:\"stone\"\n"
@@ -1403,4 +1415,226 @@ T2D_TEST(a_place_block_that_is_not_a_placement_is_refused) {
         T2D_CHECK(parsed.rules.empty());
     }
 }
+T2D_TEST(a_place_block_can_carry_a_tutorial_chain) {
+    const Parsed parsed = parse(R"(
+layer::
+    entrance::
+        place_block::
+            block::
+                kind:"structure"
+                content:"task_block"
+                layer:2
+                x:4
+                y:2
+                subobject::
+                    container::
+                        items:["stone",3]
+                    tutorial::
+                        tutorials::
+                            first::
+                                id:"first"
+                                description:"tutorial.first.description"
+                                detector::
+                                    op:"key"
+                                    key:"B"
+                                    trigger:"press"
+                            second::
+                                id:"second"
+                                description:"tutorial.second.description"
+                                detector::
+                                    op:"and"
+                                    detectors::
+                                        a::
+                                            op:"key"
+                                            key:"C"
+                                        b::
+                                            op:"key"
+                                            key:"Equal"
+                                            trigger:"press"
+)");
+    T2D_CHECK_MSG(parsed.errors.empty(), "{}", parsed.errors.empty() ? std::string{} : parsed.errors.front());
+    T2D_REQUIRE(parsed.rules.size() == 1u);
+    T2D_REQUIRE(parsed.rules[0].blocks.size() == 1u);
+    const BlockRule& block = parsed.rules[0].blocks[0];
+    // Both sub-objects are there, beside one another: the container slots and the tutorial chain.
+    T2D_REQUIRE(block.holds.size() == 1u);
+    T2D_CHECK_EQ(block.holds[0].name, std::string("stone"));
+    T2D_REQUIRE(block.tutorial.has_value());
+    const TutorialRule& rule = *block.tutorial;
+    T2D_CHECK_NEAR(rule.ui_x, 0.02f, 1e-6f); // the default panel position: top-left screen fraction
+    T2D_CHECK_NEAR(rule.ui_y, 0.10f, 1e-6f);
+    T2D_REQUIRE(rule.tutorials.size() == 2u);
+    T2D_CHECK_EQ(rule.tutorials[0].name, std::string("first"));
+    T2D_CHECK_EQ(rule.tutorials[0].id, std::string("first"));
+    T2D_CHECK_EQ(rule.tutorials[0].description, std::string("tutorial.first.description"));
+    T2D_CHECK(rule.tutorials[0].detector.op == TutorialOp::Key);
+    T2D_CHECK(rule.tutorials[0].detector.key == TutorialKey::B);
+    T2D_CHECK(rule.tutorials[0].detector.trigger == TutorialTrigger::Press);
+    T2D_CHECK_EQ(rule.tutorials[1].id, std::string("second"));
+    T2D_CHECK(rule.tutorials[1].detector.op == TutorialOp::And);
+    T2D_REQUIRE(rule.tutorials[1].detector.children.size() == 2u);
+    T2D_CHECK(rule.tutorials[1].detector.children[0].key == TutorialKey::C);
+    T2D_CHECK(rule.tutorials[1].detector.children[1].key == TutorialKey::Equal);
+
+    // ui is optional and takes fractions of the screen: set, it moves the tutorial panel.
+    const Parsed moved = parse(R"(
+layer::
+    entrance::
+        place_block::
+            block::
+                kind:"structure"
+                content:"task_block"
+                x:1
+                y:1
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.3
+                            y:0.4
+                        tutorials::
+                            one::
+                                id:"one"
+                                description:"d"
+                                detector::
+                                    op:"key"
+                                    key:"W"
+)");
+    T2D_CHECK_MSG(moved.errors.empty(), "{}", moved.errors.empty() ? std::string{} : moved.errors.front());
+    T2D_REQUIRE(moved.rules.size() == 1u && moved.rules[0].blocks.size() == 1u);
+    T2D_REQUIRE(moved.rules[0].blocks[0].tutorial.has_value());
+    T2D_CHECK_NEAR(moved.rules[0].blocks[0].tutorial->ui_x, 0.3f, 1e-6f);
+    T2D_CHECK_NEAR(moved.rules[0].blocks[0].tutorial->ui_y, 0.4f, 1e-6f);
+
+    // No tutorial:: sub-object: no chain, while the block itself is still read as before.
+    const Parsed plain = parse(R"(
+layer::
+    entrance::
+        place_block::
+            block::
+                kind:"structure"
+                content:"task_block"
+                x:1
+                y:1
+)");
+    T2D_CHECK(plain.errors.empty());
+    T2D_REQUIRE(plain.rules.size() == 1u && plain.rules[0].blocks.size() == 1u);
+    T2D_CHECK_FALSE(plain.rules[0].blocks[0].tutorial.has_value());
+}
+
+T2D_TEST(a_place_block_tutorial_that_cannot_be_read_is_refused) {
+    // The tutorial reader's own message is carried out through the layer reader: the error names the
+    // layer, the placed block and what was wrong inside the tutorial (docs/GAME_DESIGN.md 1.59).
+    const auto layer_with = [](std::string_view tutorial) {
+        return std::string("layer::\n    entrance::\n        place_block::\n            block::\n"
+                           "                kind:\"structure\"\n                content:\"task_block\"\n"
+                           "                x:1\n                y:1\n                subobject::\n"
+                           "                    tutorial::\n") +
+               std::string(tutorial);
+    };
+    struct Case {
+        std::string text;
+        const char* wanted;
+    };
+    const Case cases[] = {
+        {layer_with("                        tutorials::\n"
+                    "                            one::\n"
+                    "                                description:\"d\"\n"
+                    "                                detector::\n"
+                    "                                    op:\"key\"\n"
+                    "                                    key:\"W\"\n"),
+         "needs id"},
+        {layer_with("                        tutorials::\n"
+                    "                            one::\n"
+                    "                                id:\"one\"\n"
+                    "                                description:\"d\"\n"
+                    "                                detector::\n"
+                    "                                    op:\"key\"\n"
+                    "                                    key:\"W\"\n"
+                    "                                    trigger:\"hold\"\n"),
+         "a hold detector needs time"},
+        {layer_with("                        tutorials::\n"
+                    "                            one::\n"
+                    "                                id:\"one\"\n"
+                    "                                description:\"d\"\n"
+                    "                                detector::\n"
+                    "                                    op:\"nand\"\n"),
+         "unknown op 'nand'"},
+        {layer_with("                        tutorials::\n"
+                    "                            one::\n"
+                    "                                id:\"one\"\n"
+                    "                                description:\"d\"\n"
+                    "                                detector::\n"
+                    "                                    op:\"key\"\n"
+                    "                                    key:\"W\"\n"
+                    "                                on_fail:\"ghost\"\n"),
+         "does not name a tutorial"},
+        // tutorial:: must be a table: the reader says so itself.
+        {layer_with("                        tutorials:\"x\"\n"), "tutorials must be a table"},
+    };
+    for (const Case& one : cases) {
+        const Parsed parsed = parse(one.text);
+        T2D_CHECK_MSG(mentions(parsed.errors, one.wanted), "{}: {}", one.wanted,
+                      parsed.errors.empty() ? std::string("no error") : parsed.errors.front());
+        T2D_CHECK(parsed.rules.empty());
+        for (const std::string& error : parsed.errors) {
+            T2D_CHECK_MSG(error.find("layer 'entrance'") != std::string::npos, "{}", error);
+            T2D_CHECK_MSG(error.find("the placed block 'block'") != std::string::npos, "{}", error);
+            T2D_CHECK_MSG(error.find("tutorial: ") != std::string::npos, "{}", error);
+        }
+    }
+}
+
+T2D_TEST(the_story_generator_copies_a_blocks_tutorial_chain_into_its_placement) {
+    // The chain the map data declares reaches the layer description the generator hands to the mine:
+    // a place_block's tutorial is carried in its PlacedContent, in file order (docs/GAME_DESIGN.md
+    // sections 1.59 and 4).
+    const Parsed parsed = parse(R"(
+layer::
+    entrance::
+        size::
+            width:8
+            height:6
+            tile_layers:2
+        place_block::
+            reader::
+                kind:"structure"
+                content:"task_block"
+                layer:1
+                x:2
+                y:2
+                subobject::
+                    tutorial::
+                        tutorials::
+                            open::
+                                id:"open"
+                                description:"d1"
+                                detector::
+                                    op:"key"
+                                    key:"B"
+                            hold::
+                                id:"hold"
+                                description:"d2"
+                                detector::
+                                    op:"key"
+                                    key:"W"
+                                    trigger:"hold"
+                                    time:2
+)");
+    T2D_CHECK_MSG(parsed.errors.empty(), "{}", parsed.errors.empty() ? std::string{} : parsed.errors.front());
+    LayerRules rules;
+    for (const LayerRule& rule : parsed.rules) rules.add(rule);
+    const LayerGenerator generator = story_layer_generator(rules, LayerShape{8, 6, 2});
+    const LayerSpec spec = generator(7, 0);
+    T2D_REQUIRE(spec.content.size() == 1u);
+    const PlacedContent& placed = spec.content[0];
+    T2D_CHECK_EQ(placed.name, std::string("task_block"));
+    T2D_CHECK_EQ(placed.layer, 1);
+    T2D_CHECK((placed.anchor == GridPos{2, 2}));
+    T2D_REQUIRE(placed.tutorial.has_value());
+    T2D_REQUIRE(placed.tutorial->tutorials.size() == 2u);
+    T2D_CHECK_EQ(placed.tutorial->tutorials[0].id, std::string("open"));
+    T2D_CHECK_EQ(placed.tutorial->tutorials[1].id, std::string("hold"));
+    T2D_CHECK_EQ(placed.tutorial->tutorials[1].detector.time, 2.0f);
+}
+
 T2D_TEST_MAIN

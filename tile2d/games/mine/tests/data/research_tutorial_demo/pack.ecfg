@@ -1,0 +1,18 @@
+# 教程 research 检测器（要求玩家研究指定内容）的演示/冒烟内容包（docs/GAME_DESIGN.md §1.63）。
+#
+# 不新增任何内容定义，只用本体已有的石头仓库、石头与任务方块。它给故事**加一层**（排在游戏本体
+# layer:: entrance:: 之后 → index 1，故事共 2 层）：research_showcase，16x9、三层瓦片层、泥地地板：
+#   层 2 (5,4) 本体石头仓库（container:: 装 50 石——研究石头仓库要 20 石，付完剩 30）；
+#   层 2 (7,1) 2x1 任务方块（占 (7,1)-(8,1)），挂两条教程：
+#     study_storage：op:"research" content:"stone" kind:"warehouse"（要求研究石头仓库；状态检查，
+#       研究界面里完成研究、Esc 回世界的当帧/下一帧即满足）；
+#     press_c：op:"key" key:"C" trigger:"press"（按 C 完成）。
+#
+# 用法：--content games/mine/tests/data/research_tutorial_demo --world story --world-view 1 --mine-layer 1
+# 流程：起层面板 TUTORIAL 1/2 RESEARCH STONE WAREHOUSE（描述 Select the stone warehouse, open
+# TECHNOLOGY and research the stone warehouse.）；双击 (5,4) 选仓库（50/100）→ 按 B 开侧栏 → 点顶行
+# TECH 按钮进入科技树 → Enter 研究石头仓库（扣 20 石、解锁）→ Esc 回世界：日志出现
+# world: tutorial 'study_storage' completed，面板 TUTORIAL 2/2 PRESS C → 按 C 完成 press_c 与整条链。
+id:"research_tutorial_demo"
+name:"Research tutorial demo"
+version:"0.1"

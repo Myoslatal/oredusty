@@ -55,9 +55,10 @@ inline constexpr ComponentTypeId kPreviewComponent = hash_name("mine.component.p
 /// The system building a placement exists as while it is built (docs/GAME_DESIGN.md section 1.57).
 inline constexpr ComponentTypeId kSysBuildingComponent = hash_name("mine.component.sys_building");
 inline constexpr ComponentTypeId kDrillComponent = hash_name("mine.component.drill");
-/// The task data block (docs/GAME_DESIGN.md section 1.51). It carries no interface yet: the task system
-/// that will give it state and behaviour comes later, and the id is reserved here so it does not move.
+/// The task data block (docs/GAME_DESIGN.md section 1.51).
 inline constexpr ComponentTypeId kTaskComponent = hash_name("mine.component.task");
+/// The tutorial detector and its progress (docs/GAME_DESIGN.md section 1.59).
+inline constexpr ComponentTypeId kTutorialComponent = hash_name("mine.component.tutorial");
 
 // --- interfaces a component type carries ---------------------------------------------------------
 inline constexpr InterfaceId kContainerInterface = hash_interface("mine.interface.container");
@@ -73,14 +74,17 @@ inline constexpr InterfaceId kDrillInterface = hash_interface("mine.interface.dr
 /// The task chain: count/current/step/advance. Carried by the task component of a task block
 /// (docs/GAME_DESIGN.md section 1.52).
 inline constexpr InterfaceId kTaskInterface = hash_interface("mine.interface.task");
+/// The tutorial system: count/current/latched/judging/judge_elapsed/elapsed_of/tick/restore. Carried by
+/// the tutorial component of a task block (docs/GAME_DESIGN.md section 1.59).
+inline constexpr InterfaceId kTutorialInterface = hash_interface("mine.interface.tutorial");
 
 // --- tile types ----------------------------------------------------------------------------------
 inline constexpr TileTypeId kFloorTileType = hash_name("mine.tile.floor");
 inline constexpr TileTypeId kOreTileType = hash_name("mine.tile.ore");
 inline constexpr TileTypeId kWarehouseTileType = hash_name("mine.tile.warehouse");
 inline constexpr TileTypeId kDrillTileType = hash_name("mine.tile.drill");
-/// The 2x1 task block: a task data block, a container that receives items, and the usual drag and
-/// preview halves (docs/GAME_DESIGN.md section 1.51).
+/// The 2x1 task block: a task data block, a tutorial detector, a container that receives items, and the
+/// usual drag and preview halves (docs/GAME_DESIGN.md sections 1.51 and 1.59).
 inline constexpr TileTypeId kTaskBlockTileType = hash_name("mine.tile.task_block");
 /// The built-in intermediate plot a placement is built as: no content entry names it, and no content
 /// pack can (docs/GAME_DESIGN.md section 1.57).
@@ -94,6 +98,7 @@ static_assert(kPreviewComponent != kNoComponentType, "preview component id must 
 static_assert(kSysBuildingComponent != kNoComponentType, "sys_building component id must not be zero");
 static_assert(kDrillComponent != kNoComponentType, "drill component id must not be zero");
 static_assert(kTaskComponent != kNoComponentType, "task component id must not be zero");
+static_assert(kTutorialComponent != kNoComponentType, "tutorial component id must not be zero");
 static_assert(kContainerInterface != kNoInterface, "container interface id must not be zero");
 static_assert(kClickInterface != kNoInterface, "click interface id must not be zero");
 static_assert(kDragInterface != kNoInterface, "drag interface id must not be zero");
@@ -102,6 +107,7 @@ static_assert(kPreviewInterface != kNoInterface, "preview interface id must not 
 static_assert(kSysBuildingInterface != kNoInterface, "sys_building interface id must not be zero");
 static_assert(kDrillInterface != kNoInterface, "drill interface id must not be zero");
 static_assert(kTaskInterface != kNoInterface, "task interface id must not be zero");
+static_assert(kTutorialInterface != kNoInterface, "tutorial interface id must not be zero");
 static_assert(kFloorTileType != kNoTileType, "floor tile type id must not be zero");
 static_assert(kOreTileType != kNoTileType, "ore tile type id must not be zero");
 static_assert(kWarehouseTileType != kNoTileType, "warehouse tile type id must not be zero");

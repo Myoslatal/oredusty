@@ -144,7 +144,7 @@ __not_main:"false"     # 与不写一样：普通文件（`true` / `false` 两�
   | `hardness:2.0` | **`ore::`** | **矿物硬度**：挖穿它要多少"能力·秒"。同样**必须大于零**，否则被拒绝 |
   | `drop:"chunk"` | **`ore::`** | 这条矿挖出来是哪条**掉落物**（`drop::` 表里的名字）。不写、写空、或写了没注册的名字都会被拒绝——钻头没有东西可丢 |
   | `capacity:12` | **任何带 container 的地块**（今天：`warehouse::` 与任务方块） | **容量**：这个地块的 container 装得下多少件东西。必须是**大于零的整数**，否则被拒绝；不写就是装不下任何东西（不是被塞了一个谁也没写的尺寸）。没有 container 组件的地块读到它也没有地方放。`docs/GAME_DESIGN.md` §1.27、§1.51 |
-  | `tasks::` | **任何带 task 组件的地块**（今天：任务方块） | **任务链**（`docs/GAME_DESIGN.md` §1.52、§1.53）：表里**从上到下依次执行**，每个条目是一个任务，条目名只用于报告；最多 **8** 条，空 `tasks::` 表示这个地块没有任务。两种类型，**字段按类型区分**（写了本类型不认识的字段会被拒绝，消息里给出该类型允许的字段）：① `type:"deliver"` + `item`（物品内容名）+ `count`（大于 0 的整数）——容器里攒够 `count` 个即完成；② `type:"rate"` + `item` + `rate`（件/秒，>0 的实数）+ 可选 `window`（测量窗口秒数，>0，默认 **1.0**）+ 可选 `hold`（持续判定秒数，≥0，默认 **0**）——最近 `window` 秒的滑动窗口内累计输入 ≥ `ceil(rate*window)` 件；`hold` 为 0 时窗口达标即完成，大于 0 时这个条件还要**连续保持** `hold` 秒（条件一旦不成立立刻归零重新计时）。两种类型都通过地块**自己的 container** 交付：物品进容器就计入进度，完成时**正好消费需要的那几件**、超出部分留在容器里；速率窗口随物品滑出而减少，面板显示实测速率（窗口内件数 ÷ window）与要求的 `rate`。点击地块打开面板看当前 / 总进度。rate 的窗口与 hold 进度**会随存档保存**并在读档后继续（`TASK` chunk 版本 2，用剩余秒数记录，`docs/SAVE.md`、`docs/GAME_DESIGN.md` §1.55） |
+  | `tasks::` | **任何带 task 组件的地块**（今天：任务方块） | **任务链**（`docs/GAME_DESIGN.md` §1.52、§1.53）：表里**从上到下依次执行**，每个条目是一个任务，条目名只用于报告；最多 **8** 条，空 `tasks::` 表示这个地块没有任务。每条**两种类型都可以写可选 `id`**（非空、≤128 字节；不写时有效 id = 条目名；同一内容内有效 id 必须唯一），`TASK` 存档 v3 按这个 id 恢复当前步骤（见 `docs/GAME_DESIGN.md` §1.59 ⑦、`docs/SAVE.md`）；教程链 `subobject:: tutorial::` 也在同一节（§1.59）。两种类型，**字段按类型区分**（写了本类型不认识的字段会被拒绝，消息里给出该类型允许的字段）：① `type:"deliver"` + `item`（物品内容名）+ `count`（大于 0 的整数）——容器里攒够 `count` 个即完成；② `type:"rate"` + `item` + `rate`（件/秒，>0 的实数）+ 可选 `window`（测量窗口秒数，>0，默认 **1.0**）+ 可选 `hold`（持续判定秒数，≥0，默认 **0**）——最近 `window` 秒的滑动窗口内累计输入 ≥ `ceil(rate*window)` 件；`hold` 为 0 时窗口达标即完成，大于 0 时这个条件还要**连续保持** `hold` 秒（条件一旦不成立立刻归零重新计时）。两种类型都通过地块**自己的 container** 交付：物品进容器就计入进度，完成时**正好消费需要的那几件**、超出部分留在容器里；速率窗口随物品滑出而减少，面板显示实测速率（窗口内件数 ÷ window）与要求的 `rate`。点击地块打开面板看当前 / 总进度。rate 的窗口与 hold 进度**会随存档保存**并在读档后继续（`TASK` chunk 版本 3，用剩余秒数记录，`docs/SAVE.md`、`docs/GAME_DESIGN.md` §1.55） |
   | `research::` | **任何占格子的内容** | **科技树节点**（`docs/GAME_DESIGN.md` §1.50）：`cost:["stone",20]`（研究消耗，名字/数量成对）、`parent:["a","b"]`（前置节点名，可多个；根节点不写）、`is_root:true`、`tree:"intro"`（分类）、`min_layer:1`（最小第几层允许研究）。节点名就是内容名，必须唯一；未知字段、坏类型、环、缺父都会被报告或拒绝 |
   | `size::` | `layer::` | 这一**层**多大：`width` / `height`（1..4096 格）/ `tile_layers`（1..32 个瓦片层）。不写的字段用会话/命令行的尺寸。注意别和上面**内容**的 `size::`（一个地块占几格）混了 |
   | `floor::` | `layer::` | 这一层的地板创建器：`layer`（铺在哪个瓦片层，默认 0）与规则，目前一条规则 `full_flash:"<地板名>"`——**把这一层的每个格子都设成这个地板** |
@@ -213,6 +213,230 @@ layer::
 完整的第一层还用 `place_block` 放下两座方块：石头仓库（(50,50)，一开始装着 10 块石头）与 2×1 的任务方块
 （(52,50)，占 (52,50)-(53,50)，**不能建造**——它没有 `building::`，`docs/GAME_DESIGN.md` §1.51）。
 
+
+**`place_block::` 与 `subobject::`**：`place_block::` 在固定的格子放下一个内容（`kind` / `content` / `layer`（瓦片层，默认 0）/ `x` / `y` 必写），可带 `subobject::` 子对象：
+
+```
+place_block::
+    task_block::
+        kind:"structure"
+        content:"task_block"
+        layer:2
+        x:52
+        y:50
+        subobject::
+            container::          # 一开始装着的物品（可选，见上）
+                items:["stone",10]
+            tutorial::           # 任务方块的教程链（可选；docs/GAME_DESIGN.md §1.59）
+                ui::
+                    x:0.02       # 0..1，屏幕比例：面板左上角；缺省 0.02
+                    y:0.10       # 缺省 0.10（左上角、层标签下方）
+                tutorials::
+                    press_b::
+                        id:"press_b"
+                        description:"tutorial.press_b.description"
+                        detector::
+                            op:"key"
+                            key:"B"
+                            trigger:"press"
+                    hold_w::
+                        id:"hold_w"
+                        description:"tutorial.hold_w.description"
+                        detector::
+                            op:"key"
+                            key:"W"
+                            trigger:"hold"
+                            time:1.0
+                    centre_and_zoom::
+                        id:"centre_and_zoom"
+                        description:"tutorial.centre_zoom.description"
+                        detector::
+                            op:"and"
+                            detectors::
+                                centre::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"
+                                zoom::
+                                    op:"key"
+                                    key:"Equal"
+                                    trigger:"press"
+```
+
+`subobject::` 下今天有两个子对象：`container::`（容器槽位，见上）与 `tutorial::`（任务方块的教程链，`docs/GAME_DESIGN.md` §1.59）；写别的名字会被拒绝，消息里列出这两个。`tutorial::` 必须是表；写在不带 tutorial 组件的地块（如仓库、地板）上时，地块照放，build report 记一条 `was given a tutorial, and it has no tutorial sub-object` 并丢弃这条链——**没有 `tutorial::` 的任务方块有组件但没有教程程序，不显示面板**。
+
+**`tutorial::` 的字段**（教程条目按文件顺序推进；错误消息以 `tutorial: ` 开头，并由层规则读取器带上 layer 与 place_block 名字）：
+
+| 字段 | 含义 |
+|---|---|
+| `ui::` | 面板左上角在屏幕上的位置：`x`、`y` 各为 0..1 的屏幕比例（0,0 = 屏幕左上角），缺省 0.02 / 0.10（左上角、层标签下方）；面板整体会夹进屏幕内。 |
+| `tutorials::` | 教程链，**文件顺序 = 进度顺序**；必填非空表，最多 **16** 条。 |
+| 条目下的 `id` | **必写**，非空字符串、≤128 字节；同一块内唯一。它是**稳定读取键**：`TUTS` 存档按它找回当前教程（教程重排/前面插入/改名时按 id 对，见下）。 |
+| 条目下的 `description` | **必写**（**§1.64 起 `dialog` 教程可选**：不写合法、面板无描述行；写了仍须非空字符串，非 dialog 仍必写）——非空字符串。可以是 `assets/text/ui.ecfg` 的字符串 id（如 `tutorial.press_b.description`，按当前语言显示），也可以直接写字面文字（字符串表里没有该 id 时原样显示）；面板把它显示为第三行。 |
+| 条目下的 `detector` | **必写**，检测器表达式（见下）。 |
+| 条目下的 `judge` | 可选，≥0 的有限秒数，缺省 **0**（不延时）。大于 0 时：根为真后先等这么多秒再判是否成功（见下，“延时判定”）。 |
+| 条目下的 `retry` | 可选布尔，缺省 `false`。`true` 时失败后清当前教程状态、留在原教程重试。不能与 `on_fail` 同时写。 |
+| 条目下的 `on_fail` | 可选非空字符串：失败后跳到的那条教程的 **id**。必须是本块的**另一条**教程（找不到或指向自己都拒绝）；与 `retry:true` 互斥。**§1.64 起 `dialog` 教程只接受 `id`、可选 `description`、`detector`：写 `judge`/`retry`/`on_fail` 字段出现即拒（`judge is not allowed in a dialog tutorial` / `retry is not allowed in a dialog tutorial` / `on_fail is not allowed in a dialog tutorial`，含 `judge:0`/`retry:false`）。** |
+
+**`detector`**：每个节点是一个表。`op:"key"` 是按键叶子：`key`（必写，按键名）、`trigger`（`press` 缺省：按下当帧 / `hold`：持续按住、`time` 秒 / `down`：按住期间每帧 / `release`：松开当帧）、`time`（仅 `hold` 允许且必写，>0 的有限秒数；其它 trigger 写 `time` 会被拒绝）。`op:"and"` / `"or"` / `"xor"` 是多元算子：`detectors::` 至少 **2** 个子检测器；`and`=全部为真、`or`=任意一个为真、`xor`=**恰好一个**为真（不是奇偶校验）。`op:"not"` 必须**恰好 1 个**子检测器。每个节点（叶子或算子）可写 `mode:"persistent"` 或 `"temporary"`：**缺省叶子（key/build/container/research）是 persistent、算子是 temporary**（见下；**§1.64 的 `dialog` 叶没有 `mode`**）。除这些字段外都拒绝。**§1.64 起五种叶子是 `key`、`build`、`container`、`research` 与 `dialog`**（见下；`container` 还可写可选 `on_error`，见 `op:"container"` 的读取错误分支；`research` 见 `op:"research"`；`dialog` 见 `op:"dialog"`，必须独立成条教程、不参与算子组合）；单条教程最多 **16** 个节点、**8** 个叶子（key/build/container/research/dialog 共用）、嵌套深度 **8**。
+
+**按键名**：大小写、空格、下划线、连字符都不敏感；规范名是字母 `A`..`Z`、数字 `0`..`9`（`Num0` 也收）、`Space`、`Enter`、`Escape`、`Tab`、`Backspace`、`Insert`、`Delete`、`Home`、`End`、`PageUp`、`PageDown`、`Up`、`Down`、`Left`、`Right`、`F1`..`F12`、`LeftShift`、`RightShift`、`LeftControl`、`RightControl`、`LeftAlt`、`RightAlt`、`Apostrophe`、`Comma`、`Minus`、`Period`、`Slash`、`Semicolon`、`Equal`、`LeftBracket`、`RightBracket`、`Backslash`、`GraveAccent`。别名：`RETURN`→Enter、`ESC`→Escape、`DEL`→Delete、`LEFTCTRL`/`RIGHTCTRL`→LeftControl/RightControl、`NUM0`..`NUM9`→0..9。未知键名拒绝。
+
+**`op:"build"`（建造特定方块，`docs/GAME_DESIGN.md` §1.60）**：`op` 除了 `key`/`and`/`or`/`xor`/`not` 还有 `build`——它不看按键，只看**建造完成事件**（`build.completed`）。只接受这五个字段：`op`、`mode`（缺省 **persistent**，可 `temporary`）、`content`（**必写**、非空字符串：目标方块的内容名）、`kind`（可选、非空：注册表知道的 kind 名——`item`/`structure`/`machine`/`recipe`/`layer`/`channel`/`floor`/`ore`/`drop`/`drill`/`warehouse`；`"Drill"` 这种大小写或没注册的名字拒绝）、`dump_position`（可选：把匹配到的建造位置存进哪个变量，变量名规则见下）；`key`/`trigger`/`time`/`detectors` 写在 build 叶子上会被拒绝，`content`/`kind`/`dump_position` 写在 key/and/or/xor/not 上也同样拒绝。**内容名在不同 kind 间会重复**（`drill::stone` 与 `warehouse::stone` 都叫 `stone`），所以只写 `content:"stone"` 会匹配任意 kind 的 stone，写 `kind:"drill" content:"stone"` 才是“建造特定方块”；不写 `kind` 时同名任意 kind 都匹配，包括外部直接 `fire` 的 kind 为空的事件。build 叶子与 key 叶子共用每条教程 **8** 个叶子的预算、**16** 节点、深度 **8**。需求文案用 `tutorial.requirement.build`（en `BUILD {}`、简繁 `建造 {}`），参数是内容显示名：`content.name.<kind>.<content>`（写了 kind 才试）→ `content.name.<content>` → 内容原文；需求里不出现变量名或 `{占位符}`。
+
+**`op:"container"`（container 对象跟踪，`docs/GAME_DESIGN.md` §1.61）**：`op` 的第三种叶子 `container`（§1.63 起还有第四种 `research`；§1.64 起第五种 `dialog`，独立成条教程）不看按键、也不读建造事件，而是按**变量保存的坐标**看目标格上最上层带 container 的地块里某物品的数量。只接受七个字段：`op`、`mode`（缺省 **persistent**，可 `temporary`）、`target`（**必写**字符串：变量名，必须是本块某条教程的 `dump_position` 声明过的变量——可以前向引用后面教程的声明；未声明拒绝 `target '<名>' is not a declared variable (declare it with dump_position)`，非法名按变量名规则拒绝；`target` 只是引用、不计入变量数）、`track`（**必写**：`"add"` = 新增指定物品 / `"count"` = 指定物品达到指定数量）、`item`（**必写**非空字符串：物品内容名；挂教程程序时用当前注册表解析成物品 ContentId，未注册/无注册表 → id 0，数量恒 0）、`count`（仅 `track:"count"` 必写、正整数 1..u32 最大值；0/负/浮点/字符串/布尔/超界拒绝，`track:"add"` 写 count 拒绝）、`on_error`（可选非空字符串：本块**另一条**教程的 id，读取错误时立即分支到它；非字符串 `on_error must be a string`、空串 `on_error must not be empty`、指向所属教程自身 `on_error '<id>' must name another tutorial`、全块找不到 `on_error '<id>' does not name a tutorial`；可前向引用，多叶可各自指定，与教程级 `retry`/`on_fail` 正交、不占预算；编译成 `TutorialLeaf.on_error` 目标教程下标，没写或手工规则无效 → `kNoTutorial` 即无错误分支）。`key`/`trigger`/`time`/`content`/`kind`/`dump_position`/`detectors` 等写在 container 叶子上拒绝；`target`/`track`/`item`/`count` 写在 key/build/算子上也拒绝；`on_error` 只 container 接受，写在其它 op 上拒绝 `field 'on_error' is not allowed in a '<op>' detector`。container 叶占 1 个叶子，与 key/build（§1.63 起还有 `research`；§1.64 起还有 `dialog`）共用 8 叶/16 节点/深度 8；未知 op 消息列出 `key, build, container, research, dialog, and, or, xor and not`（§1.64 起；§1.63 版无 `dialog`）。`track:"count"`：每 tick 检查目标容器当前该物品数量 `>= count` 的**状态**（不是事件）——persistent 首次达到锁存（之后取走仍算完成、不再探针）、temporary 只在保持 `>= count` 时为真（judge 到期低于阈值会失败）。`track:"add"`：相对上次观察的**增量**——每个 container 叶记住上次看的那一格该容器该物品的数量（`TutorialData.container[叶下标]`，只在内存里，**不入存档**）：第一次有效看到容器只取基线（已有库存不算新增、该帧为假），之后同一格同一容器数量超过上次观察才为真，观察值随每次观察更新（增加、减少都更新；持平为假）；persistent 首次增加锁存、temporary 只在增加那帧为真。基线在教程推进/失败 retry/on_fail 分支、`restore`、目标变量换格、容器消失后重现、变量未设置/非 Position 时重置。`target` 读的是变量里的 Position (x,y)：未设置/非 Position 时为假。探针由层在 `tick_tutorials` 提供：从最高瓦片层往下找该格第一个带 container 的地块（没有 container 的地块不遮挡下面的容器），返回该物品数量；该格没有容器为假。轮询限制：add 是相邻教程 tick 的库存差，同一帧先加后减净变化 ≤0 不触发（如物品进任务方块当场被任务结算消费）。需求文案：`track:"add"` → `tutorial.requirement.container.add`（en `ADD {} TO THE CONTAINER`、简 `把{}放进容器`、繁 `把{}放進容器`），`track:"count"` → `tutorial.requirement.container.count`（en `HAVE {} {} IN THE CONTAINER`、简 `容器中有 {} 个{}`、繁 `容器中有 {} 個{}`）；参数是物品显示名（`content.name.item.<item>` → `content.name.<item>` → 原文，如 stone → STONE/石头/石頭），count 参数先数量后物品名；叶子不加括号，需求不插值变量。`on_error` 不显示在需求文案里、不改变需求文案，也没有新文案 key/UI 字符串。本轮不新增事件监听（`trigger_count("build.completed")` 不变）。
+
+**`op:"container"` 的读取错误分支（`on_error`，`docs/GAME_DESIGN.md` §1.62）**：只有**写了有效 `on_error`** 的 container 叶启用错误分支（`TutorialLeaf.on_error < 教程总数`）。该叶被求值时发生以下任一“读不到目标”即**读取错误**：a) `target` 变量无法解析（槽越界/未设置 kind None/非 Position）；b) 本帧探针缺失（`TutorialInput.containers == nullptr` 或 `count` 回调空）；c) 探针返回 false（目标格从最高瓦片层往下没有带 container 的地块：无容器地块/空地/越界/原先的容器消失）。**不是**读取错误：探针 found=true 但物品 id 0（未注册/无注册表）、数量 0、低于 `count`、无新增/下降、已锁存等。动作：**立即** `current = on_error 目标教程`，`reset_state` 清 latched/judging/judge_elapsed/elapsed 与 `container[8]` 观察记忆（**变量保留**），`tick` 返回 `TutorialTick::ReadError = 5`；本 tick 剩余节点、根、judge 与成功/失败都不再执行，目标教程下一 tick 才求值；仍每帧最多一次推进/跳转。读取错误**优先于**根真假、judge 到期与 and/or/xor/not 的其它子节点；多个带 `on_error` 的叶按求值顺序（后序节点、叶从左到右）第一个失败者分支（例如 `or(container(on_error X), key press B)` 容器读不到且 B 按着 → `ReadError` 分支而非成功；`not(container(on_error X))` 读不到 → `ReadError` 而非 true；`and(container, key)+judge` 计时中容器消失 → `ReadError` 并清 judging/latched）。**persistent 已锁存 + 有效 `on_error`**：仍每 tick 解析 target 并调探针（为了发现容器消失）；found=true → 维持 computed=true，不再比较库存、不更新 add 观察记忆；target 未解析/探针缺失/found=false → `ReadError` 分支。**没有 `on_error`**（或编译成 `kNoTutorial`）的 container 叶行为完全同前：读取失败只是 false、add 记忆清零、persistent 已锁存不调探针、不返回 `ReadError`。层 `tick_tutorials` 新 case：`++events;`（计入非 None 事件数）并写日志 `world: tutorial '<from>' read error; branching to '<to>'`（`before_id` 为跳转前教程 id、`tutorial.id()` 为目标 id）；不新增事件监听、不改 `EventTable`/触发计数；app 不改；`TUTS` 仍版本 2、无新字段（读取错误分支只是普通当前教程变化，按 id 照旧存/读；container 观察记忆一直不入档）。
+
+**`op:"research"`（要求玩家研究指定内容，`docs/GAME_DESIGN.md` §1.63）**：`op` 的第四种叶子 `research` 不看按键、不读建造事件、也不读容器——它检查**当前存档是否已经研究了指定内容**（研究节点 = 带 `research::` 的 content，节点名即内容名）。只接受 `op`、`mode`（缺省 **persistent**，可 `temporary`）、`content`（**必写**非空字符串：要研究的内容名；解析期不查注册表，未知内容运行时不满足、不报错；缺 `a research detector needs content`、非串 `content must be a string`、空 `content must not be empty`）、`kind`（可选非空字符串：必须是注册表已知 kind 名——与 build 同样的 `content_kind_from_name` 校验：非串 `kind must be a string`、空 `kind must not be empty`、未知/大小写不符 `unknown kind '<值>'`，存规范小写；写 kind 只匹配该 kind 的研究节点，不写则同名任意 kind 的研究节点都算）。`key`/`trigger`/`time`/`dump_position`/`target`/`track`/`item`/`count`/`on_error`/`detectors` 等写在 research 叶子上拒绝 `field '<字段>' is not allowed in a 'research' detector`；research 叶占 1 个叶子，与 key/build/container 共用 8 叶/16 节点/深度 8 预算；不新增/不写变量（不能写 `dump_position`），也没有 `on_error`/读取错误分支（缺失探针只是 false、不返回 `ReadError`）。**求值**（`TutorialInput.research` 指向 app 提供的 `TutorialResearchProbe{void* context, bool (*researched)(context, content, kind)}`）：无 input/无 research/回调空/探针 false → 该叶 false；探针 true → true；`persistent` 首次为真即锁存，**锁存后不再调用探针**；`temporary` 每 tick 重新查询。`judge` 延时/失败 `retry`/`on_fail`、and/or/xor/not 组合按其它叶子的既有规则。**状态检查不是事件**：教程开始前或读档后已研究都算满足（“新研究”靠前置教程/条件）；读档/重载后按当前 `RSCH`（`ResearchState`）与注册表在下次世界界面 tick 求值；研究界面/内容列表/存档界面暂停教程，研究完成 Esc 回世界当帧即可见。app 的探针回调调 `research_researched(registry, research_state, content, kind)`（`include/mine/research.h`：content 空/未知 kind/未注册内容 → false；kind 空时遍历全部 `ContentKind`，任一 kind 同名内容已研究 → true；只查注册表+`RSCH`，**不依赖 `ResearchTree` 是否构建/科技树是否打开**）。层 `tick_tutorials` 只覆盖 builds/containers，`input.research` 原样透传（层不自造研究探针）。不改 `world.cpp`、不改事件表/触发计数（research 叶不新增监听）、不改 `TUTS`（仍版本 2、无新字段：研究状态由 `RSCH` 保存，教程进度仍按 id/锁存恢复）。需求文案：`tutorial.requirement.research`（en `RESEARCH {}`、简 `研究{}`、繁 `研究{}`），参数=内容显示名（`content.name.<kind>.<content>`（有 kind 时）→ `content.name.<content>` → 原文；如 `kind:"warehouse" content:"stone"` → `RESEARCH STONE WAREHOUSE`/`研究石头仓库`/`研究石頭倉庫`，不写 kind 的 `content:"stone"` → `RESEARCH STONE`/`研究石头`/`研究石頭`，未知 `bench` → `RESEARCH bench`/`研究bench`/`研究bench`）；叶子不加括号，复合/嵌套规则照旧，需求不显示 mode/kind/探针信息、不插值、不出现 XOR/xor/异或/異或；无额外界面文案。（**§1.64 起 `op` 还有第五种叶子 `dialog`（独立成条教程、非任务）；本叶仍可与其它叶组合。**）
+**`op:"dialog"`（非任务：按预设顺序显示提示文本，蓝色 NEXT 点击，显示完进入下一阶段教程，`docs/GAME_DESIGN.md` §1.64）**：`op` 的第五种叶子 `dialog` 不看按键、不读事件/容器/研究状态、不是任务——它只把预设的提示文本按顺序显示，由蓝色 NEXT 点击推进，全部显示完后该教程才算完成并进入下一阶段教程。只接受两个字段：`op` 与 `texts`（其它所有字段——`mode`/`key`/`trigger`/`time`/`content`/`kind`/`dump_position`/`target`/`track`/`item`/`count`/`on_error`/`detectors`——拒绝 `field '<字段>' is not allowed in a 'dialog' detector`）。`texts` **必写**数组（缺 `a dialog detector needs texts`、非数组 `texts must be an array`）；至少 **1** 条（`texts needs at least one text`）；最多 **16** 条（`at most 16 dialog texts are allowed`，`kMaxTutorialDialogTexts`）；每项必须是非空字符串（非串 `a dialog text must be a string`、空串 `a dialog text must not be empty`）。每条是字面文本或 `ui.ecfg` 的字符串 id（显示时 app 用 `locale.text` 与 description 同规则），可含 `{变量}` 占位（显示时 app 跑 `tutorial.interpolate`，解析期不校验）。**必须独立成条教程**：dialog 不能嵌套在 `and`/`or`/`xor`/`not`、不能与其它叶混合、不能一条教程多个 dialog（解析后校验，消息 `a dialog detector must be the whole detector of its tutorial`）；该教程的 `description` 可选（不写无描述行；写了仍须非空字符串并照常显示为 dim），不接受 `judge`/`retry`/`on_fail`（见上表）。dialog 叶占 1 叶/1 节点，与 key/build/container/research 共用 8 叶/16 节点/深度 8 预算；不占变量、不写 `dump_position`、不用 elapsed/container、无 `on_error`/读取错误、无 `mode`（不分持久/临时）；未知 op 消息列表 `key, build, container, research, dialog, and, or, xor and not`。**显示语义**：`TutorialData.dialog[叶]` 记当前页（0 起；等于 `texts` 条数=全部显示完；临时状态不入档）；app 面板顺序：标题 `TUTORIAL n/m`（accent）→ 可选 description（dim，`locale.text`+`interpolate`）→ 当前段文本（`tutorial.dialog_text(page)`→`locale.text`+`interpolate`，正文色）→ 蓝色 `tutorial.dialog.next`（en `NEXT`/简繁 `下一段`，RGB **110,180,255**）；`page < dialog_texts()` 时每页（含最后一页）都显示 NEXT，点击它（app 的 NEXT 命中矩形）调用该面板 `tutorial.dialog_advance()` 推进一页并消费该次左键点击（不点选/不拖拽/不放置/不触发地图或侧栏点击；未命中 NEXT 的点击照旧）；多个面板重叠按绘制顺序最上层。核心 tick 的 dialog 叶为 `computed = data->dialog[叶] >= leaf->texts.size()`：全部显示完才为真，为真后根立即推进（`current+1`、`reset_state` 清 dialog 页、写 `world: tutorial '<id>' completed`），没有 judge/retry/on_fail/失败分支；未显示完/不点击时每 tick 返回 `None`；`reset_state`/`restore` 清 dialog 页；`TUTS` 仍版本 2、无新字段，读档/重挂从第一段重新显示（当前教程 id/锁存/计时/elapsed/变量照旧恢复；完成后的下一教程进度正常保存）；无需求文案（`tutorial_requirement_text` 空，不新增 requirement key）；不经过事件表、不新增触发器/触发计数。核心视图/函数表：`Tutorial::dialog()/dialog_texts()/dialog_text(i)/dialog_page()/dialog_advance()`；`TutorialFunctions` 末尾 `dialog_page`/`dialog_advance`（`TutorialData.dialog[8]`）。
+
+
+**教程变量（`dump_position`）**：`dump_position:"built_at"` 声明一个变量，变量名规则是 `[A-Za-z_][A-Za-z0-9_]*`、1..32 字节（`kMaxTutorialVariableNameBytes`）；同一块 `tutorial::` 所有教程的 `dump_position` 去重后最多 **8** 个不同名字（`kMaxTutorialVariables`），同名可以在多个 build 叶/多条教程里重复使用（共用一个槽）。每个任务方块（它的教程链）一套变量，随教程程序编译、按首次出现顺序分配槽位；匹配到建造事件时，把**第一个匹配事件**的锚点写入变量（值种类目前只有 Position `(x, y)`）；持久 build 叶只在首次匹配（锁存）时写一次、之后不覆盖，临时 build 叶每次匹配都覆盖；变量在教程推进/失败重试/on_fail 分支时保留，`restore`（读档/重挂程序）时清空，TUTS 读档随后按名写回。变量现在有两个消费者：**描述插值**与 **container 检测器的 `target` 选块**（`target:"crate_at"` 用变量保存的 `(x, y)` 找到容器地块，见上 `op:"container"`；典型链是先 `op:"build"` 用 `dump_position` 记下刚建好的容器位置，后续 `op:"container"` 用 `target` 选它）；`on_error` 只指定读取错误时的分支目标，不新增变量、不改变变量的用途。描述插值：面板把描述先本地化（`locale.text`），再把 `{built_at}` 这种“已声明且已设置 Position”的变量替换成 `(x, y)`（如 `Drill built at (9, 4).`）；未设置/未声明/非法名字或不完整的花括号原样显示；需求文案不插值。事件来自层（或整局共享事件表）上的 `build.completed`：真实建造在 `sys_building` 被目标替换之前 fire（info=目标内容名、position=锚点），层用自己的待建目标解析出 kind；`events().fire("build.completed", …)` 这种外部直接触发也进教程收件箱，但 kind 为空。每个层在所在事件表上带一个内部监听（context=层），所以有层的表上 `trigger_count("build.completed")` 会多 1。container 检测器**不经过事件表**（层探针直接读地块的 container，不新增触发器，`trigger_count` 不变）；container 的观察记忆不存档：读档后 `track:"add"` 重新取基线、`track:"count"` 按当前库存立即检查。带 `on_error` 的读取错误分支也清 `container` 记忆而**保留变量**，只是当前教程指针变化（`TUTS` 仍版本 2，按 id 照旧存/读）。
+
+**持久 / 临时**：`persistent` 节点一旦算出 true 就**锁存**为真，之后不再看它的输入（锁存按节点位存在 `TutorialData.latched`，直到当前教程结束/失败处理清零）；`temporary` 节点只看**这一帧**。`hold` 叶子的已按住秒数按帧累加、封顶在 `time`，没按住归零。于是“按过一次”的持久叶子 + 临时 `and` 表示先后按两个键；持久算子在同帧子树为真时锁存整个子树；“只在触发当帧成立”的瞬时任务用临时节点（`docs/GAME_DESIGN.md` §1.59 ③）。
+
+**延时判定、失败与重试**：`judge <= 0` 时根为真即成功（推进到下一教程并清空锁存/计时/elapsed）。`judge > 0` 时：根第一次为真的那一帧开始计时（该帧不计 dt），之后每帧累加 dt，期间检测器照常求值；到 `judge_elapsed >= judge` 时根仍为真→成功，根已变假→失败。失败时：写了 `retry:true` → 清当前教程状态并留在原教程重试（**适合 `xor`**：判定期内两个键都按了会失败，`retry` 让它重来）；写了 `on_fail:"<id>"` → 跳到目标教程并清目标状态；两个都没写 → 清计时、**保留**锁存与 elapsed、当前教程不前进，之后根再为真会重新开始计时——持久锁存保留，所以可能导致教程卡住（设计者原话：“对于异或可能会导致教程卡住，可以在定义中设置是否允许重试或失败后分支”）。每帧最多推进/跳转一次；全部完成后不再求值、面板隐藏。
+
+**id 与存档**：教程推进由主系统（`MineLayer::tick_tutorials`，世界界面每帧）负责，建造事件由层在每帧的 `tick()` 之间收集、在下一次 `tick_tutorials` 作为一帧批次交给所有教程、随后清空（`docs/GAME_DESIGN.md` §1.60 ②）；`TUTS` chunk（**版本 2**，`docs/SAVE.md`）保存每个有教程的地块（建造中的任务方块记在目标上）的当前教程下标与 **id**、当前教程的 `latched` 位、`judging`、`judge_elapsed`、每叶 `elapsed`，以及该方块已设置的**变量**（`variable_count` + 每变量 name/kind/x/y，只写已设置变量；完成态也写）。读档按 id 找回当前教程：重排/前面插入教程后仍落在同一条上；id 被改名/删除 → 按保存下标夹取并警告；同 id 但叶子数变了 → 状态清零并警告；保存时已完成而内容追加了教程 → 从新教程继续；整个 `tutorial::` 被删 → 该记录跳过并警告；删除/重排不会让整档失败，但除了“按 id 找到且叶子数相同”以外，当前教程的锁存/计时会重置。`TUTS` 记录**版本 1**（没有变量段）仍可读，变量视为全未设置；**版本 2** 的变量另**按名字**恢复（与教程 id/形状解析独立）：新内容还声明这个变量名就写回，已删/改名则丢弃并警告 `the tutorial variable '<name>' is no longer defined; dropped`。没有教程的存档不写 `TUTS`，旧存档没有它则从第 0 条开始。container 的观察记忆（`track:"add"`）属于运行时观察，**不进存档**（TUTS 仍版本 2）：读档后首个有效的 add 观察重新取基线，count 按存档里保留的库存立即判断；教程程序、物品 id 与探针在放置/读档时由层规则与当前注册表重建。带 `on_error` 的 container 读取错误分支（`TutorialTick::ReadError`）也只改当前教程：`TUTS` 仍**版本 2**、无新字段/新状态，当前教程按 id 照旧保存/恢复；`on_error` 本身随层规则重建，不入档。research 检测器同样不写 `TUTS`：它只读当前存档的 `RSCH`（`ResearchState`）与注册表（`research_researched`），`TUTS` 仍版本 2；读档后 research 叶按当前 `RSCH` 在下次世界界面 tick 求值（已被 TUTS 恢复锁存位的叶不再探针）；研究动作成功时 `RSCH` 随存档一起保存（`docs/SAVE.md`）。**§1.64 的 `dialog` 检测器页进度（每叶当前段）是临时显示状态，不写入 `TUTS`（仍**版本 2**、无新字段/新状态）；读档/重挂/`restore` 后当前 dialog 教程从第一段重新显示；完成 dialog 进入下一教程后下一教程进度照常保存；dialog 不经过事件表、不新增触发器/触发计数。**
+
+**示例：建造特定方块并把位置写进描述**（`games/mine/tests/data/build_tutorial_demo/layers.ecfg` 的节选；双击仓库→按 B→选石头钻头→点矿石，建造完成后面板第 2 条描述里的 `{built_at}` 变成 `(9, 4)`）：
+
+```
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            build_drill::
+                                id:"build_drill"
+                                description:"Double-click the stone warehouse, press B, pick the stone drill and place it on the stone ore."
+                                detector::
+                                    op:"build"
+                                    kind:"drill"
+                                    content:"stone"
+                                    dump_position:"built_at"
+                            centred::
+                                id:"centred"
+                                description:"Drill built at {built_at}. Press C to centre the view."
+                                detector::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"
+```
+
+**示例：先建造容器、再用 `container` 跟踪它**（`games/mine/tests/data/container_tutorial_demo/layers.ecfg` 的节选；同一个 `build_crate` 后面，层 1 接 `add_stone`（`target:"crate_at" track:"add" item:"stone"`），层 2 接 `hold_five`（`track:"count" item:"stone" count:5`）。双击石头仓库→按 B→STORAGE 里选 crate→点空地建出 crate 后，第 2 条面板要求 `ADD STONE TO THE CONTAINER` / `HAVE 5 STONE IN THE CONTAINER`，描述里的 `{crate_at}` 插值为建造位置 `(7, 4)`；把钻头掉的石头拖进 crate 触发 add / 攒够 5 块触发 count）：
+
+```
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            build_crate::
+                                id:"build_crate"
+                                description:"Double-click the stone warehouse, press B, pick the crate in storage and place it on an empty cell."
+                                detector::
+                                    op:"build"
+                                    kind:"warehouse"
+                                    content:"crate"
+                                    dump_position:"crate_at"
+                            add_stone::
+                                id:"add_stone"
+                                description:"Drop a stone on the crate at {crate_at}."
+                                detector::
+                                    op:"container"
+                                    target:"crate_at"
+                                    track:"add"
+                                    item:"stone"
+```
+
+**示例：container 读取错误分支（`on_error`）**（`games/mine/tests/data/container_error_tutorial_demo/layers.ecfg` 的教程链；`await_crate` 的 `target:"crate_at"` 由后面的 `build_crate` 的 `dump_position` 前向声明——起层第一帧变量还没设置，`await_crate` 读取失败立即分支到 `build_crate`（日志 `world: tutorial 'await_crate' read error; branching to 'build_crate'`），面板直接是 `TUTORIAL 2/3` `BUILD crate`；建出 crate 后 `TUTORIAL 3/3` `HAVE 5 STONE IN THE CONTAINER`，把 5 块石头拖进 crate 完成 `hold_five`）：
+
+```
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            await_crate::
+                                id:"await_crate"
+                                description:"Bring 5 stone into the crate at {crate_at}."
+                                detector::
+                                    op:"container"
+                                    target:"crate_at"
+                                    track:"count"
+                                    item:"stone"
+                                    count:5
+                                    on_error:"build_crate"
+                            build_crate::
+                                id:"build_crate"
+                                description:"Double-click the stone warehouse, press B, pick the crate in storage and place it on an empty cell."
+                                detector::
+                                    op:"build"
+                                    kind:"warehouse"
+                                    content:"crate"
+                                    dump_position:"crate_at"
+                            hold_five::
+                                id:"hold_five"
+                                description:"Put 5 stone into the crate at {crate_at}."
+                                detector::
+                                    op:"container"
+                                    target:"crate_at"
+                                    track:"count"
+                                    item:"stone"
+                                    count:5
+```
+**示例：研究指定内容（`research` 检测器）**（`games/mine/tests/data/research_tutorial_demo/layers.ecfg` 的教程链；只用本体内容，任务方块在 (7,1) 层 2，ui 0.02/0.10。流程：双击 (5,4) 仓库 → 按 B 开侧栏 → 顶行 `TECH` 进科技树 → `Enter` 研究根节点石头仓库（扣 20 石、解锁）→ `Esc` 回世界：`study_storage` 当帧完成、面板 `TUTORIAL 2/2` `PRESS C` → 按 C 完成整条链）：
+
+```
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            study_storage::
+                                id:"study_storage"
+                                description:"Select the stone warehouse, open TECHNOLOGY and research the stone warehouse."
+                                detector::
+                                    op:"research"
+                                    content:"stone"
+                                    kind:"warehouse"
+                            press_c::
+                                id:"press_c"
+                                description:"Press C to centre the view."
+                                detector::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"
+```
+**示例：dialog 教程（非任务提示文本 + 蓝色 NEXT 点击）**（`games/mine/tests/data/dialog_tutorial_demo/layers.ecfg` 的教程链；只用本体内容，任务方块在 (7,1) 层 2、ui 0.02/0.10；`welcome` 不写 description，三段文本按序显示、每段都有蓝色 NEXT；点三次 NEXT 后当帧进入 `press_c`，按 C 完成；真输入冒烟里 NEXT 点击坐标 (50,147)、蓝色 RGB 110,180,255）：
+
+```
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            welcome::
+                                id:"welcome"
+                                detector::
+                                    op:"dialog"
+                                    texts:["Welcome to the mine.", "Drag drops onto a warehouse to store them.", "Click NEXT to continue."]
+                            press_c::
+                                id:"press_c"
+                                description:"Press C to centre the view."
+                                detector::
+                                    op:"key"
+                                    key:"C"
+                                    trigger:"press"
+```
+**任务条目的 `id`**：`tasks::` 的每条现在可写可选 `id`（deliver / rate 都可）：非空字符串、≤128 字节；同一内容的各条之间**有效 id**（写了 `id` 用它，没写用条目名）必须唯一——两个显式 id 相同、或显式 id 撞另一条目的条目名都拒绝，消息含两个条目名与 id。不写 id 的旧内容合法（有效 id = 条目名）。`TASK` 存档版本 3 保存当前任务的 id 并按 id 恢复当前步骤（内容重排/前面插入任务后仍对得上；id 找不到 → 回退到保存下标并警告；已完成而内容追加任务 → 从新任务继续；v1/v2 仍可读）。见 `docs/SAVE.md` 与 `docs/GAME_DESIGN.md` §1.59 ⑦。
 矿物本身是一个内容条目（`games/mine/content/ores.ecfg`），`image` 是引擎读的两个字段之一（§1.18）：
 
 ```
@@ -526,6 +750,7 @@ inline constexpr const char* kModBuildCompletedEvent = "build.completed";
 * `info` 字符串是**宿主临时给的**，只在回调期间有效：模组要留下它必须自己拷贝。
 * 回调里没有 `self`：不能用宿主 API，模组用自己共享库的静态状态（见 `tests/mods/example_runtime/native.cpp`
   的 `MarkerShared`）。
+* **层也有一个内部监听**：每个 `MineLayer` 在自己所在的事件表上提交一个 `build.completed` 监听（`ContextInfoTrigger`，context = 层），用来把建造完成事件交给教程系统（`docs/GAME_DESIGN.md` §1.60）；它随 `use_events` 迁移（旧表摘掉、新表加上）、随层析构/换表移除。因此在一张有层的表上 `trigger_count("build.completed")` 比只算模组/用户触发器时多 1，`fire` 的返回值也把这一项算上；模组触发器的语义、顺序与回调参数不变。container 检测器不经过事件表（层探针直接读 container），不新增触发器、不改 `trigger_count`；container 的读取错误分支（`on_error`）也不经过事件表：读取失败直接改当前教程并写层日志 `world: tutorial '<from>' read error; branching to '<to>'`（`ReadError` 计一次事件），不新增触发器、不改 `trigger_count`（`docs/GAME_DESIGN.md` §1.62）；research 检测器也不经过事件表（只读 app 提供的 `TutorialResearchProbe`/`RSCH` 状态），不新增触发器、不改 `trigger_count`（§1.63）；dialog 检测器也不经过事件表（只由 app 的蓝色 NEXT 点击经 `dialog_advance` 推进页、核心 tick 读页），不新增触发器、不改 `trigger_count`（§1.64）。
 * **生命周期由宿主管**：`ModHost` 在 `on_load` 失败（返回非 0）时、以及卸载（重载/关机）时在自己的
   `on_unload` 之后、关闭库之前把该模组提交的全部触发器用 `remove_context` 摘掉，绝不会调用已卸载或
   被拒模组的代码。触发器是代码，**不存档**；`on_unload` 期间不能再提交。

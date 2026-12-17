@@ -1,0 +1,83 @@
+# 教程 container 检测器读取错误分支的演示包层（docs/GAME_DESIGN.md §1.62）：
+# 层 1 container_error_showcase（16x9、三层瓦片层、泥地地板）：
+#   bank  (5,4) 层 2  本体石头仓库，装着 10 块石头（选中它付建造费）；
+#   vein  (9,4) 层 1  石头矿；
+#   drill (9,4) 层 2  石头钻头，直接放在矿上：层放下时配置，每秒在钻头周围产一块石头掉落物；
+#   block (7,1) 层 2  2x1 任务方块（占 (7,1)-(8,1)），挂三条教程：
+#     await_crate：op:"container" target:"crate_at" track:"count" item:"stone" count:5
+#       on_error:"build_crate"——crate_at 由后面的 build_crate 的 dump_position 前向声明，起层时变量
+#       未设置 → 读取错误 → 立即分支到 build_crate（目标教程下一 tick 才求值）；
+#     build_crate：op:"build" 监听建成的仓库 crate（kind warehouse），把建造位置存进 crate_at；
+#     hold_five ：op:"container" target:"crate_at" track:"count" item:"stone" count:5（crate 有 5 石）。
+# 三条描述是字面英文，{crate_at} 由面板插值为建造位置 (x, y)；需求文案由 tutorial.requirement.container.*
+# 与物品显示名 content.name.stone 生成：HAVE 5 STONE IN THE CONTAINER / BUILD crate。
+layer::
+    container_error_showcase::
+        size::
+            width:16
+            height:9
+            tile_layers:3
+        floor::
+            layer:0
+            full_flash:"dirt"
+        place_block::
+            bank::
+                kind:"warehouse"
+                content:"stone"
+                layer:2
+                x:5
+                y:4
+                subobject::
+                    container::
+                        items:["stone",10]
+            vein::
+                kind:"ore"
+                content:"stone"
+                layer:1
+                x:9
+                y:4
+            drill::
+                kind:"drill"
+                content:"stone"
+                layer:2
+                x:9
+                y:4
+            block::
+                kind:"structure"
+                content:"task_block"
+                layer:2
+                x:7
+                y:1
+                subobject::
+                    tutorial::
+                        ui::
+                            x:0.02
+                            y:0.10
+                        tutorials::
+                            await_crate::
+                                id:"await_crate"
+                                description:"Bring 5 stone into the crate at {crate_at}."
+                                detector::
+                                    op:"container"
+                                    target:"crate_at"
+                                    track:"count"
+                                    item:"stone"
+                                    count:5
+                                    on_error:"build_crate"
+                            build_crate::
+                                id:"build_crate"
+                                description:"Double-click the stone warehouse, press B, pick the crate in storage and place it on an empty cell."
+                                detector::
+                                    op:"build"
+                                    kind:"warehouse"
+                                    content:"crate"
+                                    dump_position:"crate_at"
+                            hold_five::
+                                id:"hold_five"
+                                description:"Put 5 stone into the crate at {crate_at}."
+                                detector::
+                                    op:"container"
+                                    target:"crate_at"
+                                    track:"count"
+                                    item:"stone"
+                                    count:5

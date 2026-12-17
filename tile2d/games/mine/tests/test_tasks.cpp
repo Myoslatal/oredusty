@@ -529,7 +529,7 @@ T2D_TEST(the_data_says_a_rate_step_and_how_many_items_it_needs) {
                 item:"stone"
                 rate:3
                 reward:"gold"
-)", "has no field 'reward' (type, item, rate, window, hold)"));
+)", "has no field 'reward' (type, id, item, rate, window, hold)"));
     // A deliver step counts the container: it has no rate or window.
     T2D_CHECK(refused(R"(structure::
     pump::
@@ -879,6 +879,145 @@ T2D_TEST(a_rate_hold_is_reset_the_moment_the_condition_breaks) {
     T2D_CHECK_EQ(layer.tick(0.5f), 0u);
     T2D_CHECK_EQ(plot->task().held(), 0.5f);
     T2D_CHECK_EQ(plot->task().current(), 0u);
+}
+
+T2D_TEST(the_data_can_give_a_task_a_stable_id) {
+    // A step may carry an id: it is what a save stores to find the step again after the content
+    // changes (types/task.h, docs/SAVE.md). No id means the entry name is the id.
+    const std::optional<TileDefinition> two = read_one(R"(structure::
+    block::
+        tasks::
+            first_delivery::
+                id:"deliver_10_stone"
+                type:"deliver"
+                item:"stone"
+                count:10
+            second_delivery::
+                type:"deliver"
+                item:"stone"
+                count:25
+)");
+    T2D_REQUIRE(two.has_value());
+    T2D_REQUIRE(two->tasks.size() == 2u);
+    T2D_CHECK_EQ(two->tasks[0].id, std::string("deliver_10_stone"));
+    T2D_CHECK_EQ(task_id(two->tasks[0]), std::string("deliver_10_stone"));
+    T2D_CHECK(two->tasks[1].id.empty());
+    T2D_CHECK_EQ(task_id(two->tasks[1]), std::string("second_delivery"));
+
+    // A rate step takes a stable id too.
+    const std::optional<TileDefinition> feed = read_one(R"(structure::
+    block::
+        tasks::
+            feed::
+                id:"feed_stone"
+                type:"rate"
+                item:"stone"
+                rate:3
+                window:5
+                hold:2
+)");
+    T2D_REQUIRE(feed.has_value());
+    T2D_REQUIRE(feed->tasks.size() == 1u);
+    T2D_CHECK_EQ(task_id(feed->tasks[0]), std::string("feed_stone"));
+
+    const auto refused = [](std::string_view text, std::string_view expected) {
+        std::string error;
+        const std::optional<TileDefinition> definition = read_one(text, &error);
+        return !definition.has_value() && error.find(expected) != std::string::npos;
+    };
+    // An id has to be a non-empty string, and at most kMaxTaskIdBytes long.
+    T2D_CHECK(refused(R"(structure::
+    block::
+        tasks::
+            odd::
+                id:""
+                type:"deliver"
+                item:"stone"
+                count:1
+)", "takes a non-empty quoted id"));
+    T2D_CHECK(refused(R"(structure::
+    block::
+        tasks::
+            odd::
+                id:7
+                type:"deliver"
+                item:"stone"
+                count:1
+)", "takes a non-empty quoted id"));
+    const std::string long_id(static_cast<usize>(kMaxTaskIdBytes) + 1, 'x');
+    T2D_CHECK(refused(std::format(R"(structure::
+    block::
+        tasks::
+            odd::
+                id:"{}"
+                type:"deliver"
+                item:"stone"
+                count:1
+)", long_id), "at most 128 bytes"));
+
+    // Every step's effective id has to be unique: two written ids, or an explicit id that collides
+    // with another entry's name, are refused with both entry names and the shared id.
+    T2D_CHECK(refused(R"(structure::
+    block::
+        tasks::
+            first::
+                id:"same"
+                type:"deliver"
+                item:"stone"
+                count:1
+            second::
+                id:"same"
+                type:"deliver"
+                item:"stone"
+                count:1
+)", "both have id 'same'"));
+    T2D_CHECK(refused(R"(structure::
+    block::
+        tasks::
+            same::
+                type:"deliver"
+                item:"stone"
+                count:1
+            second::
+                id:"same"
+                type:"deliver"
+                item:"stone"
+                count:1
+)", "both have id 'same'"));
+    std::string collision;
+    (void)read_one(R"(structure::
+    block::
+        tasks::
+            first::
+                id:"same"
+                type:"deliver"
+                item:"stone"
+                count:1
+            second::
+                id:"same"
+                type:"deliver"
+                item:"stone"
+                count:1
+)", &collision);
+    T2D_CHECK(collision.find("tasks 'first' and 'second'") != std::string::npos);
+    // Two steps may exchange ids: what has to be unique is the effective id, not the name.
+    const std::optional<TileDefinition> mixed = read_one(R"(structure::
+    block::
+        tasks::
+            first::
+                id:"second"
+                type:"deliver"
+                item:"stone"
+                count:1
+            second::
+                id:"first"
+                type:"deliver"
+                item:"stone"
+                count:1
+)");
+    T2D_REQUIRE(mixed.has_value());
+    T2D_CHECK_EQ(task_id(mixed->tasks[0]), std::string("second"));
+    T2D_CHECK_EQ(task_id(mixed->tasks[1]), std::string("first"));
 }
 
 T2D_TEST_MAIN

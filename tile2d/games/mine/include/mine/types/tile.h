@@ -17,6 +17,7 @@
 #include <mine/types/container.h>
 #include <mine/types/sys_building.h>
 #include <mine/types/task.h>
+#include <mine/types/tutorial.h>
 
 #include <t2d/core/math2d.h>
 #include <t2d/core/rng.h>
@@ -223,6 +224,20 @@ public:
     /// How many steps are done, as the plot's own data says (before the Task view's clamp).
     [[nodiscard]] usize task_completed() const;
 
+    // --- tutorial --------------------------------------------------------------------------------
+    /// True when the plot carries the tutorial component (a task block's tile type gives it one). Whether
+    /// it has a chain to run is the second question: a task block with no tutorial:: in the map data has
+    /// none, and shows no tutorial panel (docs/GAME_DESIGN.md section 1.59).
+    [[nodiscard]] bool has_tutorial() const;
+    [[nodiscard]] bool has_tutorial_program() const { return tutorial_program_ != nullptr; }
+    /// Attaches the map data's tutorial chain to this plot. Only sets the program; the state a previous
+    /// program left in the plot's data is reset by the caller that wants it reset (MineLayer::place).
+    void set_tutorial_program(std::shared_ptr<const TutorialProgram> program);
+    [[nodiscard]] const TutorialProgram* tutorial_program() const { return tutorial_program_.get(); }
+    /// The plot's tutorial state and chain: a view over its TutorialData, the attached program and the
+    /// tutorial component's table. A plot missing any of them answers an invalid view.
+    [[nodiscard]] Tutorial tutorial() const;
+
 private:
     friend class mine::MineLayer;
 
@@ -234,11 +249,14 @@ private:
     [[nodiscard]] const runtime::content::DrillFunctions* drill_functions() const;
     [[nodiscard]] const runtime::content::SysBuildingFunctions* sys_building_functions() const;
     [[nodiscard]] const runtime::content::TaskFunctions* task_functions() const;
+    [[nodiscard]] const runtime::content::TutorialFunctions* tutorial_functions() const;
     /// The layer's clock in seconds, or 0 for a plot in no layer: what a task window is measured against.
     [[nodiscard]] f32 now_seconds() const;
 
     std::shared_ptr<const TileRuntimeLibrary> library_;
     std::shared_ptr<const RuntimeTileDefinition> runtime_definition_;
+    /// The tutorial chain the map data attached (types/tutorial.h); null for a plot with no tutorial::.
+    std::shared_ptr<const TutorialProgram> tutorial_program_;
     const runtime::TileType* tile_type_ = nullptr;
     std::unique_ptr<runtime::ObjectData> object_;
     ContentKind kind_ = ContentKind::Item;

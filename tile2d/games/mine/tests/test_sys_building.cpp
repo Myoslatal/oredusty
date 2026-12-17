@@ -401,7 +401,8 @@ T2D_TEST(the_completed_event_fires_before_the_target_replaces_the_system_buildin
 
     layer.events().submit(kBuildCompletedEvent, &record_plain);
     layer.events().submit(kBuildCompletedEvent, &record_info);
-    T2D_CHECK_EQ(layer.events().trigger_count(kBuildCompletedEvent), 2u);
+    // Two triggers from the test and the layer's own internal listener (docs/GAME_DESIGN.md 1.60).
+    T2D_CHECK_EQ(layer.events().trigger_count(kBuildCompletedEvent), 3u);
 
     LayerBuildReport report;
     T2D_REQUIRE(layer.place_sys_building(content.registry, content.definitions,
@@ -529,8 +530,9 @@ T2D_TEST(a_world_shares_its_event_table_with_the_layer_it_plays) {
 
     (void)world.enter(0, content.registry, content.definitions);
     log.layer = &world.layer();
-    // The layer fires on the world's table: one table, whichever side submits or checks it.
-    T2D_CHECK_EQ(world.layer().events().trigger_count(kBuildCompletedEvent), 1u);
+    // The layer fires on the world's table: one table, whichever side submits or checks it. The world's
+    // trigger and the layer's internal build listener are both on it.
+    T2D_CHECK_EQ(world.layer().events().trigger_count(kBuildCompletedEvent), 2u);
     T2D_CHECK(&world.layer().events() == &world.events());
 
     LayerBuildReport report;
@@ -541,9 +543,10 @@ T2D_TEST(a_world_shares_its_event_table_with_the_layer_it_plays) {
     T2D_REQUIRE(log.calls.size() == 1u);
     T2D_CHECK_EQ(log.calls[0], std::string("info:bench:1,1"));
 
-    // A layer built on its own has its own table: the world's triggers do not hear it.
+    // A layer built on its own has its own table: the world's triggers do not hear it. Its own
+    // internal build listener is the only trigger on that table.
     MineLayer own(0, LayerShape{6, 6, 2}, 9);
-    T2D_CHECK_EQ(own.events().trigger_count(kBuildCompletedEvent), 0u);
+    T2D_CHECK_EQ(own.events().trigger_count(kBuildCompletedEvent), 1u);
     T2D_CHECK(&own.events() != &world.events());
     LayerBuildReport own_report;
     T2D_REQUIRE(own.place_sys_building(content.registry, content.definitions,
@@ -565,7 +568,7 @@ T2D_TEST(installing_a_layer_hands_it_the_worlds_event_table) {
     // A layer built somewhere else (a save, a tool) arrives with its own table and triggers.
     auto layer = std::make_unique<MineLayer>(0, LayerShape{6, 6, 2}, 9);
     layer->events().submit(kBuildCompletedEvent, &record_plain);
-    T2D_CHECK_EQ(layer->events().trigger_count(kBuildCompletedEvent), 1u);
+    T2D_CHECK_EQ(layer->events().trigger_count(kBuildCompletedEvent), 2u); // the test's and the layer's own
     LayerBuildReport report;
     T2D_REQUIRE(layer->place_sys_building(content.registry, content.definitions,
                                            at(ContentKind::Structure, "bench", 1, 1, 1), 1.0f, &report) != nullptr);
@@ -573,8 +576,10 @@ T2D_TEST(installing_a_layer_hands_it_the_worlds_event_table) {
     log.layer = &world.layer();
 
     // Installed, it fires on the mine's table: the world's trigger hears it, the layer's own did not.
+    // The layer's internal listener moved with it, so the world's table holds the world's trigger and
+    // that listener.
     T2D_CHECK(&world.layer().events() == &world.events());
-    T2D_CHECK_EQ(world.layer().events().trigger_count(kBuildCompletedEvent), 1u);
+    T2D_CHECK_EQ(world.layer().events().trigger_count(kBuildCompletedEvent), 2u);
     T2D_CHECK_EQ(world.tick(1.0f), 0u);
     T2D_REQUIRE(log.calls.size() == 1u);
     T2D_CHECK_EQ(log.calls[0], std::string("info:bench:1,1"));
@@ -620,8 +625,8 @@ T2D_TEST(a_world_that_switches_event_tables_takes_its_layer_with_it) {
     world.use_events(game_table);
     T2D_CHECK(&world.events() == game_table.get());
     T2D_CHECK(&world.layer().events() == game_table.get());
-    T2D_CHECK_EQ(game_table->trigger_count(kBuildCompletedEvent), 1u);
-    T2D_CHECK_EQ(old_table->trigger_count(kBuildCompletedEvent), 1u);
+    T2D_CHECK_EQ(game_table->trigger_count(kBuildCompletedEvent), 2u); // the test's trigger + the layer's own
+    T2D_CHECK_EQ(old_table->trigger_count(kBuildCompletedEvent), 1u);  // the layer's listener left with it
 
     T2D_REQUIRE(world.layer().place_sys_building(content.registry, content.definitions,
                                                   at(ContentKind::Structure, "bench", 1, 3, 3), 1.0f, &report) !=
@@ -639,8 +644,8 @@ T2D_TEST(a_world_that_switches_event_tables_takes_its_layer_with_it) {
     world.use_events(nullptr);
     T2D_CHECK(&world.events() != game_table.get());
     T2D_CHECK(&world.layer().events() == &world.events());
-    T2D_CHECK_EQ(world.events().trigger_count(kBuildCompletedEvent), 0u);
-    T2D_CHECK_EQ(game_table->trigger_count(kBuildCompletedEvent), 1u); // untouched
+    T2D_CHECK_EQ(world.events().trigger_count(kBuildCompletedEvent), 1u); // the layer's own listener
+    T2D_CHECK_EQ(game_table->trigger_count(kBuildCompletedEvent), 1u); // only the test's trigger is left
     recorder = nullptr;
 }
 

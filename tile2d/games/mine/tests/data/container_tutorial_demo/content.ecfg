@@ -1,0 +1,13 @@
+# 演示包新增内容：一个可建造的容器（docs/GAME_DESIGN.md §1.61）。
+#
+# crate 是仓库（kind warehouse）：容量 10、是建筑（造价 2 石头、1 秒建好、storage 分类）。
+# 不写 default_unlock：新存档默认解锁，所以新开局就能在建造栏 STORAGE 里看到它。
+# 贴图 art/crate.png 从本体的石头仓库图复制而来（一块内容一张图；包里的图按 ecfg 所在目录解析）。
+warehouse::
+    crate::
+        image:"art/crate.png"
+        capacity:10
+        building::
+            materials:["stone",2]
+            time:1
+            category:"storage"

@@ -305,6 +305,19 @@ std::optional<TileDefinition> read_tile_definition(ContentKind kind, std::string
             bool has_hold = false;
             std::vector<std::string> unknown;
             for (const t2d::EcfgValue& field : task_entry.children()) {
+                if (field.key() == "id") {
+                    // The stable id a save stores: what a load looks the step up by after the content'
+                    // tasks changed (types/task.h, docs/SAVE.md). Optional; the entry name stands in.
+                    if (!field.is_string() || field.as_string().empty()) {
+                        return fail(about("takes a non-empty quoted id (id:\"deliver_10_stone\")"));
+                    }
+                    if (field.as_string().size() > kMaxTaskIdBytes) {
+                        return fail(about(std::format("has an id of {} bytes, and a task id is at most {} bytes",
+                                                      field.as_string().size(), kMaxTaskIdBytes)));
+                    }
+                    task.id = std::string(field.as_string());
+                    continue;
+                }
                 if (field.key() == "type") {
                     if (!field.is_string()) {
                         return fail(about("takes a quoted task type (type:\"deliver\" or type:\"rate\")"));
@@ -380,7 +393,7 @@ std::optional<TileDefinition> read_tile_definition(ContentKind kind, std::string
             }
             const bool rate_step = task.type == TaskType::Rate;
             const std::string_view allowed =
-                rate_step ? "type, item, rate, window, hold" : "type, item, count";
+                rate_step ? "type, id, item, rate, window, hold" : "type, id, item, count";
             if (!unknown.empty()) {
                 return fail(about(std::format("has no field '{}' ({})", unknown.front(), allowed)));
             }
@@ -406,6 +419,19 @@ std::optional<TileDefinition> read_tile_definition(ContentKind kind, std::string
                 if (!has_count) return fail(about("does not say how many (count:10)"));
             }
             definition.tasks.push_back(std::move(task));
+        }
+        // Every step is looked up by its effective id (its own id, or its name when it has none): two
+        // steps sharing one would make a save's current-step id ambiguous, so it is refused here.
+        for (usize index = 0; index < definition.tasks.size(); ++index) {
+            const std::string& id = task_id(definition.tasks[index]);
+            for (usize earlier = 0; earlier < index; ++earlier) {
+                if (task_id(definition.tasks[earlier]) == id) {
+                    return fail(std::format(
+                        "{} '{}': tasks '{}' and '{}' both have id '{}', and every task id has to be unique",
+                        content_kind_name(kind), name, definition.tasks[earlier].name,
+                        definition.tasks[index].name, id));
+                }
+            }
         }
     }
 
