@@ -52,7 +52,8 @@ inline constexpr ComponentTypeId kClickComponent = hash_name("mine.component.cli
 inline constexpr ComponentTypeId kDragComponent = hash_name("mine.component.drag");
 inline constexpr ComponentTypeId kTickerComponent = hash_name("mine.component.ticker");
 inline constexpr ComponentTypeId kPreviewComponent = hash_name("mine.component.preview");
-inline constexpr ComponentTypeId kBuildingComponent = hash_name("mine.component.building");
+/// The system building a placement exists as while it is built (docs/GAME_DESIGN.md section 1.57).
+inline constexpr ComponentTypeId kSysBuildingComponent = hash_name("mine.component.sys_building");
 inline constexpr ComponentTypeId kDrillComponent = hash_name("mine.component.drill");
 /// The task data block (docs/GAME_DESIGN.md section 1.51). It carries no interface yet: the task system
 /// that will give it state and behaviour comes later, and the id is reserved here so it does not move.
@@ -67,7 +68,7 @@ inline constexpr InterfaceId kDragInterface = hash_interface("mine.interface.dra
 inline constexpr InterfaceId kDragTargetInterface = kDragInterface;
 inline constexpr InterfaceId kTickerInterface = hash_interface("mine.interface.ticker");
 inline constexpr InterfaceId kPreviewInterface = hash_interface("mine.interface.preview");
-inline constexpr InterfaceId kBuildingInterface = hash_interface("mine.interface.building");
+inline constexpr InterfaceId kSysBuildingInterface = hash_interface("mine.interface.sys_building");
 inline constexpr InterfaceId kDrillInterface = hash_interface("mine.interface.drill");
 /// The task chain: count/current/step/advance. Carried by the task component of a task block
 /// (docs/GAME_DESIGN.md section 1.52).
@@ -78,16 +79,19 @@ inline constexpr TileTypeId kFloorTileType = hash_name("mine.tile.floor");
 inline constexpr TileTypeId kOreTileType = hash_name("mine.tile.ore");
 inline constexpr TileTypeId kWarehouseTileType = hash_name("mine.tile.warehouse");
 inline constexpr TileTypeId kDrillTileType = hash_name("mine.tile.drill");
-/// The 2x1 task block: a task data block, a container that receives items, and the usual drag,
-/// preview and building halves (docs/GAME_DESIGN.md section 1.51).
+/// The 2x1 task block: a task data block, a container that receives items, and the usual drag and
+/// preview halves (docs/GAME_DESIGN.md section 1.51).
 inline constexpr TileTypeId kTaskBlockTileType = hash_name("mine.tile.task_block");
+/// The built-in intermediate plot a placement is built as: no content entry names it, and no content
+/// pack can (docs/GAME_DESIGN.md section 1.57).
+inline constexpr TileTypeId kSysBuildingTileType = hash_name("mine.tile.sys_building");
 
 static_assert(kContainerComponent != kNoComponentType, "container component id must not be zero");
 static_assert(kClickComponent != kNoComponentType, "click component id must not be zero");
 static_assert(kDragComponent != kNoComponentType, "drag component id must not be zero");
 static_assert(kTickerComponent != kNoComponentType, "ticker component id must not be zero");
 static_assert(kPreviewComponent != kNoComponentType, "preview component id must not be zero");
-static_assert(kBuildingComponent != kNoComponentType, "building component id must not be zero");
+static_assert(kSysBuildingComponent != kNoComponentType, "sys_building component id must not be zero");
 static_assert(kDrillComponent != kNoComponentType, "drill component id must not be zero");
 static_assert(kTaskComponent != kNoComponentType, "task component id must not be zero");
 static_assert(kContainerInterface != kNoInterface, "container interface id must not be zero");
@@ -95,7 +99,7 @@ static_assert(kClickInterface != kNoInterface, "click interface id must not be z
 static_assert(kDragInterface != kNoInterface, "drag interface id must not be zero");
 static_assert(kTickerInterface != kNoInterface, "ticker interface id must not be zero");
 static_assert(kPreviewInterface != kNoInterface, "preview interface id must not be zero");
-static_assert(kBuildingInterface != kNoInterface, "building interface id must not be zero");
+static_assert(kSysBuildingInterface != kNoInterface, "sys_building interface id must not be zero");
 static_assert(kDrillInterface != kNoInterface, "drill interface id must not be zero");
 static_assert(kTaskInterface != kNoInterface, "task interface id must not be zero");
 static_assert(kFloorTileType != kNoTileType, "floor tile type id must not be zero");
@@ -103,6 +107,7 @@ static_assert(kOreTileType != kNoTileType, "ore tile type id must not be zero");
 static_assert(kWarehouseTileType != kNoTileType, "warehouse tile type id must not be zero");
 static_assert(kDrillTileType != kNoTileType, "drill tile type id must not be zero");
 static_assert(kTaskBlockTileType != kNoTileType, "task block tile type id must not be zero");
+static_assert(kSysBuildingTileType != kNoTileType, "sys_building tile type id must not be zero");
 
 } // namespace content
 } // namespace mine::runtime

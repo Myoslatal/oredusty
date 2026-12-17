@@ -1,6 +1,8 @@
 #include <mine/world.h>
 
 #include <mine/runtime/content/content_ids.h>
+#include <mine/types/sys_building.h>
+#include <mine/types/tile_runtime.h>
 
 #include <t2d/core/log.h>
 
@@ -63,6 +65,52 @@ struct Footprint {
     footprint.width = where.width > 0 ? where.width : (definition != nullptr ? definition->width : 1);
     footprint.height = where.height > 0 ? where.height : (definition != nullptr ? definition->height : 1);
     return footprint;
+}
+
+/// What the checks a placement makes before a plot exists produce: the definition its entry gave (or
+/// null when a mod registered the content without a file), its footprint, the cells it covers and the
+/// id the registry handed out. place() and place_sys_building() both ask through here, so a plot put
+/// down directly and a system building that will become it cannot disagree about what fits where.
+struct AcceptedPlacement {
+    const types::TileDefinition* definition = nullptr;
+    Footprint footprint{};
+    t2d::TileRect cells{};
+    ContentId id = kNoContent;
+};
+
+[[nodiscard]] std::optional<AcceptedPlacement> accept_placement(const MineLayer& layer,
+                                                                const ContentRegistry& registry,
+                                                                const ContentDefinitions& definitions,
+                                                                const PlacedContent& where,
+                                                                LayerBuildReport* report) {
+    const auto refuse = [&](std::string message) -> std::optional<AcceptedPlacement> {
+        if (report != nullptr) report->refuse(std::move(message));
+        return std::nullopt;
+    };
+    if (!types::kind_is_a_tile(where.kind)) {
+        return refuse(std::format("layer {}: a {} is not something that occupies cells", layer.index(),
+                                  content_kind_name(where.kind)));
+    }
+    const types::TileDefinition* definition = definitions.find_tile(where.kind, where.name);
+    // The footprint the placement asked for, or the one its entry declares when it did not say: what
+    // every check, the grid write and the report are about (world.h, types/tile_definition.h).
+    const Footprint footprint = footprint_of(where, definition);
+    const t2d::TileRect cells = types::footprint(where.anchor, footprint.width, footprint.height);
+    if (where.layer < 0 || where.layer >= layer.layer_count()) {
+        return refuse(std::format("layer {}: {} names tile layer {}, and this layer has {}", layer.index(),
+                                  describe(where, cells), where.layer, layer.layer_count()));
+    }
+    if (cells.x < 0 || cells.y < 0 || cells.right() > static_cast<i32>(layer.width()) ||
+        cells.bottom() > static_cast<i32>(layer.height())) {
+        return refuse(std::format("layer {}: {} does not fit a {}x{} map", layer.index(), describe(where, cells),
+                                  layer.width(), layer.height()));
+    }
+    const ContentId id = registry.find(where.kind, where.name);
+    if (id == kNoContent) {
+        return refuse(std::format("layer {}: no {} named '{}' is registered", layer.index(),
+                                  content_kind_name(where.kind), where.name));
+    }
+    return AcceptedPlacement{definition, footprint, cells, id};
 }
 
 /// A drill took its turn: the Drill table accounts for the span and says how many drops it threw. The
@@ -300,36 +348,19 @@ types::Tile* MineLayer::place(const ContentRegistry& registry, const ContentDefi
         if (report != nullptr) report->refuse(std::move(message));
         return nullptr;
     };
-    if (!types::kind_is_a_tile(where.kind)) {
-        return refuse(std::format("layer {}: a {} is not something that occupies cells", index_,
-                                  content_kind_name(where.kind)));
-    }
+    const std::optional<AcceptedPlacement> accepted =
+        accept_placement(*this, registry, definitions, where, report);
+    if (!accepted.has_value()) return nullptr;
     // A plot is built out of its definition. Content with none - a name a mod registered through the C
     // ABI, with no file behind it - is a plot with no picture and nothing to turn around, not a plot
     // that cannot be placed.
     types::TileDefinition fallback;
     fallback.kind = where.kind;
     fallback.name = where.name;
-    const types::TileDefinition* definition = definitions.find_tile(where.kind, where.name);
-    if (definition == nullptr) definition = &fallback;
-    // The footprint the placement asked for, or the one its entry declares when it did not say: what
-    // every check, the grid write and the report below are about (world.h, types/tile_definition.h).
-    const Footprint footprint = footprint_of(where, definition);
-    const t2d::TileRect cells = types::footprint(where.anchor, footprint.width, footprint.height);
-    if (where.layer < 0 || where.layer >= layer_count()) {
-        return refuse(std::format("layer {}: {} names tile layer {}, and this layer has {}", index_,
-                                  describe(where, cells), where.layer, layer_count()));
-    }
-    if (cells.x < 0 || cells.y < 0 || cells.right() > static_cast<i32>(width()) ||
-        cells.bottom() > static_cast<i32>(height())) {
-        return refuse(std::format("layer {}: {} does not fit a {}x{} map", index_, describe(where, cells), width(),
-                                  height()));
-    }
-    const ContentId id = registry.find(where.kind, where.name);
-    if (id == kNoContent) {
-        return refuse(std::format("layer {}: no {} named '{}' is registered", index_,
-                                  content_kind_name(where.kind), where.name));
-    }
+    const types::TileDefinition* definition =
+        accepted->definition != nullptr ? accepted->definition : &fallback;
+    const t2d::TileRect& cells = accepted->cells;
+    const ContentId id = accepted->id;
     std::unique_ptr<types::Tile> plot = types::make_tile(definitions, *definition, registry, id, where.layer,
                                                         where.anchor, cells.width, cells.height);
     if (plot == nullptr) {
@@ -389,6 +420,152 @@ types::Tile* MineLayer::place(const ContentRegistry& registry, const ContentDefi
         if (mirrored) ++report->mirrored;
     }
     return plots_[serial].get();
+}
+
+types::Tile* MineLayer::place_sys_building(const ContentRegistry& registry, const ContentDefinitions& definitions,
+                                           const PlacedContent& where, f32 seconds, LayerBuildReport* report) {
+    const auto refuse = [&](std::string message) -> types::Tile* {
+        if (report != nullptr) report->refuse(std::move(message));
+        return nullptr;
+    };
+    const std::optional<AcceptedPlacement> accepted =
+        accept_placement(*this, registry, definitions, where, report);
+    if (!accepted.has_value()) return nullptr;
+    const t2d::TileRect& cells = accepted->cells;
+    // The one thing this API adds to a placement is how long the build takes: a span that is not a
+    // finite, non-negative number of seconds is refused before anything exists to time.
+    if (!std::isfinite(seconds) || seconds < 0.0f) {
+        return refuse(std::format("layer {}: {} names a build time of {} second(s), and a build takes a finite "
+                                  "time that cannot be negative",
+                                  index_, describe(where, cells), seconds));
+    }
+    types::TileDefinition fallback;
+    fallback.kind = where.kind;
+    fallback.name = where.name;
+    const types::TileDefinition* definition =
+        accepted->definition != nullptr ? accepted->definition : &fallback;
+    // The target exists from the moment it is placed - it is the thing being built - but it does not
+    // stand on the map yet. A save names it through the system building's PLOT record, and a load
+    // builds the same pair back (docs/GAME_DESIGN.md section 1.57).
+    std::unique_ptr<types::Tile> target = types::make_tile(definitions, *definition, registry, accepted->id,
+                                                            where.layer, where.anchor, cells.width, cells.height);
+    if (target == nullptr) {
+        return refuse(std::format("layer {}: {} cannot be built into a plot", index_, describe(where, cells)));
+    }
+    // The overlap check is place()'s, on the target's footprint: the cells that will be occupied are
+    // the cells that are checked.
+    const types::Tile* clash = nullptr;
+    for_each_plot_in(cells, [&](const types::Tile& other) {
+        if (clash != nullptr || other.layer() != where.layer) return;
+        if (other.overlaps(*target)) clash = &other;
+    });
+    if (clash != nullptr) {
+        return refuse(std::format("layer {}: {} overlaps {} '{}' at {},{}", index_, describe(where, cells),
+                                  content_kind_name(clash->kind()), clash->name(registry), clash->anchor().x,
+                                  clash->anchor().y));
+    }
+    // The dice, rolled once: the plot that will stand here gets the roll the plot placed directly would
+    // have had, and the system building wears its mirroring while it stands in for it.
+    target->randomise_mirror(rng_);
+    const bool mirrored = target->mirrored();
+    // A drill is told what it stands on now, not when the sweep ends: the ore it will mine is part of
+    // what it is, and a drill that found nothing is refused into the report the same way.
+    if (target->is_drill()) configure_drill(*target, registry, definitions, report);
+
+    const std::shared_ptr<const types::TileRuntimeLibrary> library = definitions.runtime(registry);
+    const std::shared_ptr<const types::RuntimeTileDefinition> runtime_definition =
+        library != nullptr ? library->sys_building() : nullptr;
+    if (runtime_definition == nullptr || runtime_definition->archetype == nullptr) {
+        return refuse(std::format("layer {}: {} cannot be built into a system building", index_,
+                                  describe(where, cells)));
+    }
+    auto sys = std::make_unique<types::Tile>(library, runtime_definition, types::kSysBuildingContentId,
+                                             where.layer, where.anchor, cells.width, cells.height);
+    auto* sys_data = static_cast<runtime::content::SysBuildingData*>(
+        const_cast<void*>(sys->instance(runtime::content::kSysBuildingComponent)));
+    if (sys_data == nullptr) {
+        return refuse(std::format("layer {}: {} cannot be built into a system building", index_,
+                                  describe(where, cells)));
+    }
+    *sys_data =
+        runtime::content::SysBuildingData{static_cast<u32>(where.kind), accepted->id, 0.0f, seconds};
+    sys->set_mirrored(mirrored);
+    if (mirrored) ++mirrored_;
+    // The cells point at the system building until the sweep ends: the layer draws what is actually
+    // there, and a save writes the system building's own record (docs/GAME_DESIGN.md section 1.57).
+    for (i32 y = cells.y; y < cells.bottom(); ++y) {
+        for (i32 x = cells.x; x < cells.right(); ++x) {
+            cells_.set(where.layer, GridPos{x, y},
+                       ContentRef{types::kSysBuildingKind, types::kSysBuildingContentId, false});
+        }
+    }
+    const usize serial = plots_.size();
+    sys->owner_ = this;
+    plots_.push_back(std::move(sys));
+    index_plot(serial);
+    types::Tile* placed = plots_[serial].get();
+    sys_buildings_.push_back(placed);
+    build_targets_[placed] = PendingBuild{serial, std::move(target)};
+    if (report != nullptr) {
+        ++report->placed;
+        report->cells += static_cast<usize>(cells.width) * static_cast<usize>(cells.height);
+        if (mirrored) ++report->mirrored;
+    }
+    // A zero-second build is finished the moment it exists, by the same two steps the tick would take:
+    // fire, then replace. The caller is handed the target, because that is what is on the map.
+    if (seconds == 0.0f) {
+        fire_build_completed(*placed);
+        finish_sys_building(placed);
+        return plots_[serial].get();
+    }
+    return placed;
+}
+
+const types::Tile* MineLayer::build_target(const types::Tile& plot) const {
+    const auto found = build_targets_.find(&plot);
+    return found != build_targets_.end() ? found->second.target.get() : nullptr;
+}
+
+types::Tile* MineLayer::build_target(const types::Tile& plot) {
+    return const_cast<types::Tile*>(static_cast<const MineLayer&>(*this).build_target(plot));
+}
+
+void MineLayer::use_events(std::shared_ptr<EventTable> events) {
+    events_ = events != nullptr ? std::move(events) : std::make_shared<EventTable>();
+}
+
+void MineLayer::fire_build_completed(types::Tile& plot) {
+    const types::Tile* target = build_target(plot);
+    if (target == nullptr) return;
+    const types::TileDefinition* definition = target->definition();
+    const std::string_view name =
+        definition != nullptr ? std::string_view(definition->name) : std::string_view{};
+    (void)events_->fire(kBuildCompletedEvent, name, plot.anchor());
+}
+
+void MineLayer::finish_sys_building(types::Tile* plot) {
+    if (plot == nullptr) return;
+    const auto found = build_targets_.find(plot);
+    if (found == build_targets_.end()) return;
+    const usize serial = found->second.serial;
+    std::unique_ptr<types::Tile> target = std::move(found->second.target);
+    build_targets_.erase(found);
+    std::erase(sys_buildings_, plot);
+    // The target takes the system building's place: same serial, same anchor and footprint, same
+    // mirroring - so the chunk index still names it, a save still writes it under the same plot index,
+    // and every caller that held the cells finds it (docs/GAME_DESIGN.md section 1.57).
+    target->owner_ = this;
+    target->set_mirrored(plot->mirrored());
+    plots_[serial] = std::move(target);
+    types::Tile& placed = *plots_[serial];
+    for (i32 y = placed.cells().y; y < placed.cells().bottom(); ++y) {
+        for (i32 x = placed.cells().x; x < placed.cells().right(); ++x) {
+            cells_.set(placed.layer(), GridPos{x, y}, ContentRef{placed.kind(), placed.id(), false});
+        }
+    }
+    // It joins the lists it belongs in now: a drill starts running, a task block starts measuring.
+    if (placed.is_ticking()) ticking_.push_back(&placed);
+    if (placed.has_task()) task_plots_.push_back(&placed);
 }
 
 namespace {
@@ -542,9 +719,24 @@ usize MineLayer::tick(f32 delta_seconds) {
     // counted in what this returns - a task block is scenery, not a plot that took a turn
     // (docs/GAME_DESIGN.md section 1.54). A plot still going up is not something the player has yet.
     for (types::Tile* plot : task_plots_) {
-        if (plot->under_construction()) continue;
         plot->task_tick(delta_seconds);
         (void)plot->run_tasks();
+    }
+
+    // A system building is the one plot whose "doing" is the sweep itself: hand it the frame, and the
+    // tick it finishes - fire the completed event while it still stands on its cells, then replace it
+    // in place with the target it was building (docs/GAME_DESIGN.md section 1.57). Walk a copy: a
+    // trigger may place another system building (or one may finish), and a list that grew under the
+    // walk would be a dangling read. What is added this frame waits for the next. Not counted in what
+    // this returns - a build animating is time passing, not a plot taking a turn.
+    const std::vector<types::Tile*> building = sys_buildings_;
+    for (types::Tile* plot : building) {
+        if (std::find(sys_buildings_.begin(), sys_buildings_.end(), plot) == sys_buildings_.end()) continue;
+        if (!plot->sys_building().advance(delta_seconds)) continue;
+        fire_build_completed(*plot);
+        if (std::find(sys_buildings_.begin(), sys_buildings_.end(), plot) != sys_buildings_.end()) {
+            finish_sys_building(plot);
+        }
     }
 
     // The entities are walked and each one decides for itself: a cadence belongs to the thing that owns
@@ -781,6 +973,9 @@ const MineLayer& MineWorld::enter(i32 index, const ContentRegistry& registry,
     if (shape.height == 0) shape.height = shape_.height;
     if (shape.tile_layers <= 0) shape.tile_layers = shape_.tile_layers;
     layer_ = std::make_unique<MineLayer>(index, shape, layer_seed(seed_, index));
+    // The layer fires on the mine's event table: a trigger submitted on the world hears what building in
+    // the layer finishes, and survives entering another layer (docs/GAME_DESIGN.md section 1.57).
+    layer_->use_events(events_);
     // What the description itself could not do comes first: it is about the data, and everything the
     // build says after it is about what that cost.
     for (const std::string& problem : spec.problems) build_report_.refuse(problem);
@@ -790,9 +985,18 @@ const MineLayer& MineWorld::enter(i32 index, const ContentRegistry& registry,
 
 void MineWorld::install_layer(std::unique_ptr<MineLayer> layer, LayerBuildReport report) {
     // No generator, no build: the layer a save brings is the layer, and the report says what building it
-    // cost when it was first built (mine/game_save.h).
+    // cost when it was first built (mine/game_save.h). It fires on this mine's event table from now on,
+    // the way a layer entered here does.
+    if (layer != nullptr) layer->use_events(events_);
     layer_ = std::move(layer);
     build_report_ = std::move(report);
+}
+
+void MineWorld::use_events(std::shared_ptr<EventTable> events) {
+    events_ = events != nullptr ? std::move(events) : std::make_shared<EventTable>();
+    // A layer already on the map hears the new table at once: the game hands in the whole game's table
+    // after building or loading the world, with the layer already entered (or installed from a save).
+    if (layer_ != nullptr) layer_->use_events(events_);
 }
 
 usize MineWorld::refresh() { return layer_ != nullptr ? layer_->refresh() : 0; }

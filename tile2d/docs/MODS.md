@@ -362,7 +362,7 @@ id:"example_native"            # 必填。唯一，只能用字母/数字/_/-/.
 name:"Example (native)"        # 可选，给人看的；缺省用 id
 version:"1.0"                  # 可选
 description:"..."              # 可选
-api:2                          # 原生模组必填：它编译时用的模组 API 版本
+api:3                          # 原生模组必填：它编译时用的模组 API 版本（当前 3）
 requires:["example_data"]      # 可选：依赖的模组 id（字符串或数组）
 content:["content/a.ecfg"]     # 可选：要注册的内容文件，按顺序
 native:"libexample_native.so"  # 可选：相对包目录的动态库
@@ -411,7 +411,7 @@ MINE_MOD_EXPORT const mine::MineModDesc* mine_mod_entry();
 
 ```c
 struct MineModApi {
-    u32 abi_version;      // = kModApiVersion（当前 2）
+    u32 abi_version;      // = kModApiVersion（当前 3）
     u32 struct_size;      // 这个结构体多大，见下
     void (*log)(void* self, u32 level, const char* message);
     ContentId (*register_content)(void* self, u32 kind, const char* name);
@@ -428,6 +428,10 @@ struct MineModApi {
     int (*override_component_interface)(void* self, u64 type_id, u32 interface_id,
                                         u32 expected_version, const void* replacement,
                                         const void** previous);
+
+    // 版本 3 追加：整局游戏事件表的触发器提交（只在 on_load 里可用，见 3.2）
+    int (*submit_event_trigger)(void* self, const char* event, MineEventTriggerFn trigger);
+    int (*submit_event_info_trigger)(void* self, const char* event, MineEventInfoTriggerFn trigger);
 };
 
 struct MineModDesc {
@@ -442,8 +446,10 @@ struct MineModDesc {
   也不怕将来同时存在多个宿主。
 * `struct_size` 让 API 可以**只追加**地长大：新函数加在末尾，老模组按自己的大小读，永远不会越界。
   只有已有字段改变含义时才动 `kModApiVersion`，那时老模组会被明确拒绝，而不是用错布局调用。
-* `on_load` 返回非 0 即拒绝运行，宿主随即关掉这个库、什么都不留。`on_unload` 在库被关闭**之前**调用，
-  且保证此时宿主不在任何模组回调里（重载发生在帧之间）。
+  当前 `kModApiVersion = 3`：版本 2 追加运行时类型与接口覆写，版本 3 追加事件表触发器提交；版本 1/2 的
+  模组会被 `abi_version` 拒绝，要重新编译。
+* `on_load` 返回非 0 即拒绝运行，宿主随即关掉这个库、什么都不留（包括它已提交的事件表触发器，见 3.2）。
+  `on_unload` 在库被关闭**之前**调用，且保证此时宿主不在任何模组回调里（重载发生在帧之间）。
 * 组件/tile 类型只能从 **`on_load` 里**注册或覆写；宿主用 `in_on_load` 限定。重载时先按相反顺序
   把所有覆写的 active 表恢复成注册表，再调用 `on_unload`、关库；同 id 的组件/tile 在新库的 `on_load`
   里是**原地刷新**（`ComponentType*`/`TileType*` 指针不变，已有对象继续有效），不是重复注册。
@@ -472,7 +478,7 @@ MINE_MOD_EXPORT const mine::MineModDesc* mine_mod_entry() { return &g_desc; }
 
 ### 3.1 自定义组件、tile 类型与接口覆写
 
-版本 2 的 API 把运行时注册表交给模组。一个组件就是一个 C 兼容的 ComponentDesc（数据布局 +
+版本 2 起，API 把运行时注册表交给模组（当前版本 3 继续提供这套接口）。一个组件就是一个 C 兼容的 ComponentDesc（数据布局 +
 构造/析构 + 函数表），一个 tile 类型就是 TileTypeDesc（组件 id 列表 + 一张不透明函数表）。id
 用和本体同一套 FNV-1a 算；ComponentDesc.abi_hash 必须是 mine::kModComponentAbiHash，否则宿主在
 读取数据前拒绝。
@@ -484,7 +490,7 @@ MINE_MOD_EXPORT const mine::MineModDesc* mine_mod_entry() { return &g_desc; }
   TileTypeRegistry 里已注册的类型，TileRuntimeLibrary 按该类型的组件列表建 archetype。
 * 自定义组件的数据块先零初始化，再调用 construct。TileTypeDesc 末尾追加了 shared 数组：每个
   组件一个 const void*，count 为 0 或 component_count；内置组件仍用内容数据里的 per-content
-  shared（container/preview/building/drill），自定义组件用 tile type 给的 shared。shared 指针是
+  shared（container/preview/drill；sys_building 的目标在实例数据里，不使用 shared），自定义组件用 tile type 给的 shared。shared 指针是
   模组静态数据，必须在该模组被加载期间有效。重载时宿主把已有 TileRuntimeLibrary 的 archetype
   shared 指针原地刷新，所以重载完成后旧对象和新对象都指向新库的 shared；从 on_unload 到新
   on_load 之间不要调用旧对象。
@@ -499,6 +505,55 @@ MINE_MOD_EXPORT const mine::MineModDesc* mine_mod_entry() { return &g_desc; }
   原 active 表，可继续调用。覆写对已有对象和之后构造的对象都生效；on_unload 前宿主恢复注册表。
 * 注册始终校验：descriptor 大小、ABI hash、同一次加载里的重复 id/name、未知接口、坏表头都会
   被报告，调用返回非 0。
+
+### 3.2 事件表触发器（API 版本 3，`docs/GAME_DESIGN.md` §1.58）
+
+版本 3 的 API 让模组把 C 回调**提交到整局游戏的事件表**（`mine/events.h` 的 `EventTable`；一张表由
+`RuntimeContext` 持有，世界和每一层都通过 `MineWorld::use_events` 共享它，所以新世界/读档/换层后
+触发器还在）。只有两种函数指针形状，且**不带 self**：
+
+```cpp
+using MineEventTriggerFn = void (*)();                          // 无参数
+using MineEventInfoTriggerFn = void (*)(const char* info, i32 x, i32 y);  // 事件字符串 + 格子
+inline constexpr const char* kModBuildCompletedEvent = "build.completed";
+```
+
+* `submit_event_trigger(self, event, fn)` 提交无参数回调；`submit_event_info_trigger(self, event, fn)`
+  提交带字符串与位置的回调。事件名是 `kModBuildCompletedEvent`（或任意自己约定的命名事件）；`info` 是
+  事件字符串（对 `build.completed`：目标内容名），`x`/`y` 是目标锚点格。
+* **只在 `on_load()` 里提交**（和注册/覆写一样由宿主的 `in_on_load` 限定，别处调用记错误并返回非 0）。
+  空事件名、null 回调、宿主没有 runtime context 都返回非 0 并记错误；成功返回 0。
+* `info` 字符串是**宿主临时给的**，只在回调期间有效：模组要留下它必须自己拷贝。
+* 回调里没有 `self`：不能用宿主 API，模组用自己共享库的静态状态（见 `tests/mods/example_runtime/native.cpp`
+  的 `MarkerShared`）。
+* **生命周期由宿主管**：`ModHost` 在 `on_load` 失败（返回非 0）时、以及卸载（重载/关机）时在自己的
+  `on_unload` 之后、关闭库之前把该模组提交的全部触发器用 `remove_context` 摘掉，绝不会调用已卸载或
+  被拒模组的代码。触发器是代码，**不存档**；`on_unload` 期间不能再提交。
+* C 接口只有"提交监听"：没有从模组 fire 或 remove 的入口（移除由宿主按模组整体做）。
+
+最小示例：
+
+```cpp
+#include <mine/mod_api.h>
+
+static void on_built() {
+    // a build finished; only this module's own static state is reachable here
+}
+
+static void on_built_at(const char* info, mine::i32 x, mine::i32 y) {
+    // info is only valid during the call; copy it to keep it
+    (void)info; (void)x; (void)y;
+}
+
+static int on_load(const mine::MineModApi* api, void* self) {
+    if (api->submit_event_trigger(self, mine::kModBuildCompletedEvent, &on_built) != 0) return 1;
+    if (api->submit_event_info_trigger(self, mine::kModBuildCompletedEvent, &on_built_at) != 0) return 2;
+    return 0;
+}
+```
+
+完整可运行例子见 `tests/mods/example_runtime/native.cpp`（提交两种触发器、把观察写进自己的
+`MarkerShared`），行为与卸载/重载清理由 `test_mod_runtime` 断言。
 
 ## 3.5 代码表模组：改本体自己的函数
 

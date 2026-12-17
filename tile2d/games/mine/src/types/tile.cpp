@@ -54,6 +54,9 @@ Tile::Tile(std::shared_ptr<const TileRuntimeLibrary> library,
 Tile::~Tile() = default;
 
 std::string Tile::name(const ContentRegistry& registry) const {
+    // The system building is not content: there is no registry entry to ask, and it says its own name
+    // (types/sys_building.h, docs/GAME_DESIGN.md section 1.57).
+    if (is_sys_building()) return std::string(kSysBuildingName);
     const ContentEntry* entry = registry.find(kind_, id_);
     if (entry == nullptr) return std::format("#{}", id_);
     return entry->name;
@@ -124,14 +127,14 @@ const runtime::content::TickerFunctions* Tile::ticker_functions() const {
         interface(runtime::content::kTickerComponent, runtime::content::kTickerInterface));
 }
 
-const runtime::content::BuildingFunctions* Tile::building_functions() const {
-    return static_cast<const runtime::content::BuildingFunctions*>(
-        interface(runtime::content::kBuildingComponent, runtime::content::kBuildingInterface));
-}
-
 const runtime::content::DrillFunctions* Tile::drill_functions() const {
     return static_cast<const runtime::content::DrillFunctions*>(
         interface(runtime::content::kDrillComponent, runtime::content::kDrillInterface));
+}
+
+const runtime::content::SysBuildingFunctions* Tile::sys_building_functions() const {
+    return static_cast<const runtime::content::SysBuildingFunctions*>(
+        interface(runtime::content::kSysBuildingComponent, runtime::content::kSysBuildingInterface));
 }
 
 const runtime::content::TaskFunctions* Tile::task_functions() const {
@@ -154,6 +157,14 @@ bool Tile::is_ticking() const {
 bool Tile::is_drill() const {
     return has_component(runtime::content::kDrillComponent);
 }
+bool Tile::has_sys_building() const {
+    return has_component(runtime::content::kSysBuildingComponent);
+}
+
+SysBuilding Tile::sys_building() const {
+    return SysBuilding(const_cast<void*>(instance(runtime::content::kSysBuildingComponent)),
+                       sys_building_functions());
+}
 
 Container Tile::container() const {
     return Container(const_cast<void*>(instance(runtime::content::kContainerComponent)),
@@ -171,7 +182,6 @@ Click Tile::click() const {
 bool Tile::on_click(GridPos cell) {
     if (!has_click()) return false;
     Click view = click();
-    if (under_construction()) return view.receive(false);
     // A click on the plot opens (or closes) what it has to show. The state it shows is settled first: a
     // panel that opened a step behind what its container already holds would be a lie
     // (docs/GAME_DESIGN.md section 1.52).
@@ -254,25 +264,9 @@ usize Tile::task_completed() const {
 }
 
 bool Tile::refresh() {
-    if (!dirty_ || under_construction()) return false;
+    if (!dirty_) return false;
     dirty_ = false;
     return true;
-}
-
-bool Tile::under_construction() const {
-    const runtime::content::BuildingFunctions* functions = building_functions();
-    if (functions == nullptr) return false;
-    return functions->under_construction(shared(runtime::content::kBuildingComponent),
-                                         const_cast<void*>(instance(runtime::content::kBuildingComponent))) !=
-           0;
-}
-
-void Tile::set_under_construction(bool value) {
-    const runtime::content::BuildingFunctions* functions = building_functions();
-    if (functions == nullptr) return;
-    functions->set_under_construction(shared(runtime::content::kBuildingComponent),
-                                      const_cast<void*>(instance(runtime::content::kBuildingComponent)),
-                                      value ? 1 : 0);
 }
 
 f32 Tile::period_seconds() const {
@@ -303,7 +297,7 @@ std::optional<f32> Tile::advance(f32 delta_seconds) {
     const runtime::content::TickerFunctions* functions = ticker_functions();
     auto* ticker = static_cast<runtime::content::TickerData*>(
         const_cast<void*>(instance(runtime::content::kTickerComponent)));
-    if (functions == nullptr || ticker == nullptr || under_construction()) return std::nullopt;
+    if (functions == nullptr || ticker == nullptr) return std::nullopt;
     const f32 before = ticker->elapsed;
     if (functions->advance(nullptr, ticker, delta_seconds) == 0) return std::nullopt;
     if (ticker->period > 0.0f) return before + delta_seconds - ticker->elapsed;

@@ -23,7 +23,8 @@ ObjectData
 - **Shared definition**: content-level, read-only values: warehouse capacity, drill power, preview
   parts, building cost/time. One object per content entry; every plot of that content points at it.
 - **Instance data**: per-plot state: container slots, click state, ticker phase, drill produced count,
-  under-construction flag.
+  and a system building's sweep (the kind/id of the plot it will become, the elapsed time and the
+  total).
 - **Save-shared state**: per-save state shared by all plots of a content (building unlocks, research)
   remains in the save attributes (`UNLK`/`RSCH`), not in a plot.
 - **Runtime-only data**: caches and transient values, not serialized.
@@ -41,7 +42,9 @@ Every component type carries opaque interface tables (`const void*`) keyed by a 
 - `DragFunctions`: accepts/receive (a parked drag is linked to its container by `link_drag`)
 - `TickerFunctions`: advance/period
 - `PreviewFunctions`: complete preview parts
-- `BuildingFunctions`: under-construction flag
+- `SysBuildingFunctions`: progress/finished/advance over `SysBuildingData` (the kind and id of the
+  target a plot is being built as, and its sweep: `elapsed` of `seconds`; `progress` is clamped to 0..1,
+  a build that takes no time is finished from the start)
 - `DrillFunctions`: tick/produced
 - `TaskFunctions`: count/current/step/advance over `TaskShared` (the chain: up to `kMaxTaskSteps`
   steps, each `type`/`kind`/`id`/`count`, plus a **rate** step's `rate`/`window`/`hold`) and `TaskData`
@@ -63,6 +66,33 @@ Every component type carries opaque interface tables (`const void*`) keyed by a 
   starts at 0, so `remaining` keeps its exact life and no clock is stored. A load restores the container
   first, then the task counts and live state, then settles every task plot - a save taken with the hold
   just satisfied completes on load, consuming its items as it would have in play.
+
+`mine/events.h` is the event table: named events (`kBuildCompletedEvent = "build.completed"`), four
+trigger shapes - `void()`, `void(std::string_view info, GridPos position)`, and the same two with a
+caller-owned context (`void(void*)`, `void(void*, std::string_view info, GridPos position)`) - `submit`,
+`fire` (runs the triggers matching the event in submission order, whatever their shape, over a copy of
+the list, so a trigger may submit for the next fire; returns how many ran), `trigger_count`, `clear`
+and `remove_context(context)` (removes the triggers submitted with that context and returns how many;
+triggers without one and a null context are never removed). The table is the **whole game's**:
+`RuntimeContext` owns it by shared pointer (`events()` / `event_table()`, surviving content reloads),
+every world and layer is handed it (`MineWorld::use_events`; a world built on its own makes its own
+table), and the screen submits its trigger once after the first load (`install_event_triggers()` in
+app.cpp). The mod host submits a module's C callbacks with its record as the context and removes them
+with `remove_context()` before unloading the library (or after a refused `on_load()`). Triggers are
+**code, not save state**: nothing about them is saved, and a loaded world plays on the same table the
+screen and the mods already submitted to. Native modules reach the table through mod API version 3
+(docs/MODS.md).
+
+A plot going up is a built-in **system building** (`kSysBuildingTileType`, components
+`{sys_building}`) standing on its target's cells: `MineLayer::place_sys_building(registry,
+definitions, where, seconds, report)` builds the target (with its full definition, drill cadence and
+container) beside the layer and puts the system building in its place, which `build_target(plot)`
+reaches. `seconds == 0` puts the target on the map at once. Every `tick(dt)` advances each system
+building's sweep without counting it in the returned turn count; when a sweep finishes the layer fires
+`build.completed` with the target's name and the plot's anchor, then swaps the target onto the map
+(its ticking and task halves join the layer's lists, its cells are rewritten as the target's kind/id)
+and forgets the sweep. The system building has no click, drag, container, ticker or preview, so while
+it goes up it can be neither clicked, dropped on nor run (docs/GAME_DESIGN.md section 1.57).
 
 All component functions take `(const void* shared, void* data, ...)`: `data` is the instance bytes and
 is the function's self. No function table crosses an ABI with STL types; the structures are
@@ -96,7 +126,7 @@ from `ContentKind`. A tile type names its components; custom components are zero
 constructed by their registered callback. A tile type may carry one shared pointer per component
 (`TileTypeDesc::shared`), so a mod can register variants with different immutable parameters.
 
-Native modules use the version-2 `MineModApi` (`include/mine/mod_api.h`) and the C descriptors in
+Native modules use the version-3 `MineModApi` (`include/mine/mod_api.h`) and the C descriptors in
 `include/mine/runtime/mod_component_api.h`:
 
 - `register_component` / `find_component`
@@ -116,14 +146,19 @@ refused instead of guessed.
 ## Built-in tiles
 
 ```
-floor      Preview + Building
-ore        Preview + Building
-warehouse  Container + Click + Drag + Preview + Building
-drill      Ticker + Preview + Building + Drill
-task_block Task + Container + Click + Drag + Preview + Building
-structure  Preview + Building
-machine    Ticker + Preview + Building
+floor        Preview
+ore          Preview
+warehouse    Container + Click + Drag + Preview
+drill        Ticker + Preview + Drill
+task_block   Task + Container + Click + Drag + Preview
+sys_building SysBuilding
+structure    Preview
+machine      Ticker + Preview
 ```
+
+`sys_building` is the built-in intermediate plot a placement exists as while it is built: no content
+entry names it and no content pack can. It is the only built-in that carries the sys_building
+component, and it carries nothing else (docs/GAME_DESIGN.md section 1.57).
 
 The task block's chain is content data (`tasks::`, docs/MODS.md): the runtime resolves each step's item
 name to an id once, and `settle_tasks()` consumes a satisfied step's items out of the block's own
@@ -142,6 +177,8 @@ any built-in/custom component and add its own function table.
 - `include/mine/runtime/`: component registry, archetypes, object data, tile types, runtime context.
 - `include/mine/runtime/content/`: stable ids, built-in C data/function tables, registration.
 - `include/mine/runtime/mod_component_api.h`: the C surface for native mods.
+- `include/mine/events.h`, `src/events.cpp`: the game's event table (named events, triggers and
+  their contexts).
 - `src/types/tile_runtime.cpp`: content definition -> shared -> archetype/tile construction.
 - `src/types/tile.cpp`: plot core data + object data.
-- `src/game_save.cpp`: PLOT/ENTT/BUIL/UNLK/RSCH + optional CMPT.
+- `src/game_save.cpp`: PLOT/ENTT/BUIL/UNLK/RSCH + optional TASK/CMPT.

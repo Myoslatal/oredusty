@@ -1,6 +1,7 @@
 // A mine layer saved to a .t2dsave and loaded back (docs/SAVE.md, docs/GAME_DESIGN.md section 1.46):
 // the session, the world and layer identity, every plot with its container and cadence, the drops, the
 // sweeps, the unlocked buildings - and the rule that a save never comes back as half a mine.
+#include <mine/events.h>
 #include <mine/game_save.h>
 
 #include <mine/types/drop.h>
@@ -144,12 +145,12 @@ struct Fixture {
     }
 };
 
-/// One layer with everything a save has to bring back: a floor, ore in the ground and a drill on it, a
-/// warehouse holding stone and turned around, a 2x1 task block holding stone, two drops (one of them a
-/// pile), a locked building, and two sweeps half way through with **different** elapsed times.
+/// One layer with everything a save has to bring back: a floor, ore in the ground and a drill being
+/// built on it, a warehouse being built holding stone and turned around, a 2x1 task block holding stone,
+/// two drops (one of them a pile), a locked building, and two system buildings half way through their
+/// sweeps with **different** elapsed times - one of them already carrying a container.
 struct BuiltScene {
     MineWorld world{7, LayerShape{8, 6, 3}};
-    BuildAnimation builds;
     BuildingUnlocks unlocks;
     ResearchState research;
     ContentId stone = kNoContent;
@@ -180,14 +181,28 @@ struct BuiltScene {
         where.anchor = GridPos{x, y};
         return layer->place(content.registry, content.definitions, where, &report);
     };
+    const auto start_build = [&](ContentKind kind, std::string_view name, i32 tile_layer, i32 x, i32 y,
+                                 f32 seconds) -> Tile* {
+        PlacedContent where;
+        where.kind = kind;
+        where.name = std::string(name);
+        where.layer = tile_layer;
+        where.anchor = GridPos{x, y};
+        return layer->place_sys_building(content.registry, content.definitions, where, seconds, &report);
+    };
     Tile* dirt = place(ContentKind::Floor, "dirt", 0, 1, 1);
     Tile* ore = place(ContentKind::Ore, "stone", 1, 2, 2);
-    Tile* rig = place(ContentKind::Drill, "rig", 2, 2, 2);
-    Tile* bin = place(ContentKind::Warehouse, "bin", 2, 4, 4);
+    // Two sweeps at once, started at different moments: the warehouse is 2 s into 10, the drill 1 s into
+    // 5 when the scene ends, and the save has to bring each one back where it was.
+    Tile* bin = start_build(ContentKind::Warehouse, "bin", 2, 4, 4, 10.0f);
+    if (dirt == nullptr || ore == nullptr || bin == nullptr) return std::nullopt;
+    if (layer->tick(2.0f) != 0u) return std::nullopt;
+    Tile* rig = start_build(ContentKind::Drill, "rig", 2, 2, 2, 5.0f);
     // The task block's 2x1 footprint comes from its definition; the placement names no size.
     Tile* task_block = place(ContentKind::Structure, "task_block", 2, 0, 4);
-    if (dirt == nullptr || ore == nullptr || rig == nullptr || bin == nullptr || task_block == nullptr)
-        return std::nullopt;
+    if (rig == nullptr || task_block == nullptr) return std::nullopt;
+    if (layer->tick(1.0f) != 0u) return std::nullopt;
+    if (layer->build_target(*bin) == nullptr || layer->build_target(*rig) == nullptr) return std::nullopt;
 
     const std::vector<std::unique_ptr<Tile>>& plots = layer->plots();
     for (usize index = 0; index < plots.size(); ++index) {
@@ -197,21 +212,14 @@ struct BuiltScene {
     }
     bin->set_mirrored(true);
     layer->recount_mirrored(); // the count place() keeps is not told about a flag set afterwards
-    bin->container().add(ContentKind::Item, scene.stone, 10);
+    // What the warehouse is to hold lives in the target it will become: a system building has no
+    // container of its own (docs/SAVE.md).
+    layer->build_target(*bin)->container().add(ContentKind::Item, scene.stone, 10);
     task_block->container().add(ContentKind::Item, scene.stone, 5);
-    Tile* drill = rig;
-    if (drill == nullptr) return std::nullopt;
-    drill->set_produced(7);
-    drill->set_since_last_update(1.25f);
+    layer->build_target(*rig)->set_produced(7);
+    layer->build_target(*rig)->set_since_last_update(1.25f);
     layer->adopt(std::make_unique<Drop>(ContentKind::Item, scene.stone, t2d::Vec2{5.5f, 1.5f}, 3));
     layer->adopt(std::make_unique<Drop>(ContentKind::Item, scene.stone, t2d::Vec2{6.25f, 2.75f}, 1));
-
-    // Two sweeps at once, started at different moments: the save has to bring each one back where it was
-    // (the warehouse is 3 s into 10, the drill 1 s into 5).
-    scene.builds.start(bin, 10.0f);
-    scene.builds.advance(2.0f);
-    scene.builds.start(rig, 5.0f);
-    scene.builds.advance(1.0f);
 
     scene.unlocks.reset(content.registry, content.definitions);
     scene.unlocks.set_unlocked(ContentKind::Warehouse, scene.bin, false);
@@ -223,6 +231,13 @@ struct BuiltScene {
 }
 
 /// The session and view a save test writes down.
+/// What a loaded mine heard when its builds finished: a trigger on the world's event table.
+std::vector<std::string> build_log;
+
+void note_build_completed(std::string_view name, GridPos at) {
+    build_log.emplace_back(std::format("{}:{},{}", name, at.x, at.y));
+}
+
 [[nodiscard]] SessionConfig test_session() {
     SessionConfig session;
     session.mode = Mode::Endless;
@@ -236,8 +251,8 @@ struct BuiltScene {
 [[nodiscard]] t2d::save::File make_test_save(const BuiltScene& scene, const Fixture& content,
                                              const SessionConfig& session, f32 world_seconds = 12.5f,
                                              t2d::Vec2 center = t2d::Vec2{3.25f, 4.5f}, f32 zoom = 0.75f) {
-    return make_game_save(scene.world, session, scene.unlocks, scene.research, scene.builds, world_seconds,
-                          center, zoom, content.registry);
+    return make_game_save(scene.world, session, scene.unlocks, scene.research, world_seconds, center, zoom,
+                          content.registry);
 }
 
 /// One layer whose only content is a dirt floor and a 2x1 **rate** task block holding \p stock stone:
@@ -246,7 +261,6 @@ struct BuiltScene {
 struct RateScene {
     Fixture content;
     MineWorld world{7, LayerShape{8, 6, 3}};
-    BuildAnimation builds;
     BuildingUnlocks unlocks;
     ResearchState research;
     ContentId stone = kNoContent;
@@ -293,7 +307,7 @@ struct RateScene {
 }
 
 [[nodiscard]] t2d::save::File save_rate_scene(const RateScene& scene) {
-    return make_game_save(scene.world, test_session(), scene.unlocks, scene.research, scene.builds, 3.0f,
+    return make_game_save(scene.world, test_session(), scene.unlocks, scene.research, 3.0f,
                           t2d::Vec2{3.0f, 3.0f}, 1.0f, scene.content.registry);
 }
 
@@ -303,8 +317,8 @@ T2D_TEST(a_layer_round_trips_through_a_save) {
     Fixture content;
     const std::optional<BuiltScene> scene = build_scene(content);
     T2D_REQUIRE(scene.has_value());
-    T2D_CHECK_EQ(scene->rig_index, 2u); // the order the layer placed them in: floor, ore, drill, warehouse
-    T2D_CHECK_EQ(scene->bin_index, 3u);
+    T2D_CHECK_EQ(scene->rig_index, 3u); // the order the layer placed them in: floor, ore, warehouse, drill
+    T2D_CHECK_EQ(scene->bin_index, 2u);
 
     const SessionConfig session = test_session();
     const t2d::save::File file = make_test_save(*scene, content, session);
@@ -373,11 +387,11 @@ T2D_TEST(a_layer_round_trips_through_a_save) {
         T2D_CHECK_EQ(after[index]->width(), before[index]->width());
         T2D_CHECK_EQ(after[index]->height(), before[index]->height());
         T2D_CHECK_EQ(after[index]->mirrored(), before[index]->mirrored());
-        T2D_CHECK_EQ(after[index]->under_construction(), before[index]->under_construction());
+        T2D_CHECK_EQ(after[index]->is_sys_building(), before[index]->is_sys_building());
     }
     T2D_CHECK(after[0]->is_floor());
     T2D_CHECK(after[1]->is_ore());
-    T2D_CHECK_FALSE(after[0]->under_construction());
+    T2D_CHECK_FALSE(after[0]->is_sys_building());
     // The count place() keeps is part of the layer's identity, not just the plots' flags: it has to
     // survive the round trip too, or the layer reports nothing turned around (MineLayer::recount_mirrored).
     T2D_CHECK_EQ(before.size(), 5u);
@@ -390,11 +404,20 @@ T2D_TEST(a_layer_round_trips_through_a_save) {
     T2D_REQUIRE(before_bin != nullptr);
     T2D_REQUIRE(after_bin != nullptr);
     T2D_CHECK(after_bin->mirrored());
-    T2D_REQUIRE(after_bin->has_container());
-    T2D_CHECK_EQ(after_bin->container().total(), before_bin->container().total());
-    T2D_CHECK_EQ(after_bin->container().total(), 10u);
-    T2D_CHECK_EQ(after_bin->container().count_of(ContentKind::Item, scene->stone), 10u);
-    T2D_CHECK(after_bin->under_construction());
+    // A system building is not the warehouse yet: it has no container of its own.
+    T2D_CHECK_FALSE(after_bin->has_container());
+    T2D_CHECK_FALSE(before_bin->has_container());
+    T2D_CHECK(after_bin->is_sys_building());
+    T2D_CHECK_MSG(std::abs(after_bin->sys_building().progress() - 0.3f) < 1e-6f, "progress: {}",
+                  after_bin->sys_building().progress());
+    // The warehouse's own state - what it holds, its mirroring - lives on the target beside the layer
+    // until the sweep ends (docs/SAVE.md).
+    const Tile* after_bin_target = loaded->world->layer().build_target(*after_bin);
+    T2D_REQUIRE(after_bin_target != nullptr);
+    T2D_CHECK_EQ(after_bin_target->id(), scene->bin);
+    T2D_CHECK(after_bin_target->mirrored());
+    T2D_REQUIRE(after_bin_target->has_container());
+    T2D_CHECK_EQ(after_bin_target->container().count_of(ContentKind::Item, scene->stone), 10u);
 
     // The 2x1 task block: the footprint the save recorded comes back, the second cell answers for the
     // same plot, and what its container held is in it again (docs/GAME_DESIGN.md section 1.51).
@@ -427,11 +450,18 @@ T2D_TEST(a_layer_round_trips_through_a_save) {
     const Tile* after_rig = after[scene->rig_index].get();
     T2D_REQUIRE(before_rig != nullptr);
     T2D_REQUIRE(after_rig != nullptr);
-    T2D_CHECK_EQ(after_rig->produced(), 7u);
-    T2D_CHECK_NEAR(after_rig->since_last_update(), 1.25f, 1e-6f);
-    T2D_CHECK_NEAR(after_rig->period_seconds(), before_rig->period_seconds(), 1e-6f);
-    T2D_CHECK_EQ(after_rig->ready(), before_rig->ready());
-    T2D_CHECK(after_rig->under_construction());
+    T2D_CHECK(after_rig->is_sys_building());
+    T2D_CHECK_NEAR(after_rig->sys_building().progress(), 0.2f, 1e-6f);
+    const Tile* after_rig_target = loaded->world->layer().build_target(*after_rig);
+    T2D_REQUIRE(after_rig_target != nullptr);
+    T2D_CHECK_EQ(after_rig_target->id(), scene->rig);
+    T2D_CHECK(after_rig_target->is_drill());
+    T2D_CHECK_EQ(after_rig_target->produced(), 7u);
+    T2D_CHECK_NEAR(after_rig_target->since_last_update(), 1.25f, 1e-6f);
+    const Tile* before_rig_target = scene->world.layer().build_target(*before_rig);
+    T2D_REQUIRE(before_rig_target != nullptr);
+    T2D_CHECK_NEAR(after_rig_target->period_seconds(), before_rig_target->period_seconds(), 1e-6f);
+    T2D_CHECK_EQ(after_rig_target->ready(), before_rig_target->ready());
 
     // --- the drops: both, with the pile's count and both positions ----------------------------------
     const std::vector<std::unique_ptr<Entity>>& entities = loaded->world->layer().entities();
@@ -448,12 +478,13 @@ T2D_TEST(a_layer_round_trips_through_a_save) {
     T2D_CHECK_NEAR(single->position().x, 6.25f, 1e-6f);
     T2D_CHECK_NEAR(single->position().y, 2.75f, 1e-6f);
 
-    // --- the sweeps: two of them, each with the progress it had ------------------------------------
-    T2D_REQUIRE(loaded->builds.size() == 2u);
-    T2D_CHECK_NEAR(scene->builds.progress_of(before[scene->bin_index].get()), 0.3f, 1e-6f);
-    T2D_CHECK_NEAR(scene->builds.progress_of(before[scene->rig_index].get()), 0.2f, 1e-6f);
-    T2D_CHECK_NEAR(loaded->builds.progress_of(after[scene->bin_index].get()), 0.3f, 1e-6f);
-    T2D_CHECK_NEAR(loaded->builds.progress_of(after[scene->rig_index].get()), 0.2f, 1e-6f);
+    // --- the sweeps: two of them, each a system building with the progress it had --------------------
+    T2D_CHECK(before[scene->bin_index]->is_sys_building());
+    T2D_CHECK(before[scene->rig_index]->is_sys_building());
+    T2D_CHECK_NEAR(before[scene->bin_index]->sys_building().progress(), 0.3f, 1e-6f);
+    T2D_CHECK_NEAR(before[scene->rig_index]->sys_building().progress(), 0.2f, 1e-6f);
+    T2D_CHECK_NEAR(after[scene->bin_index]->sys_building().progress(), 0.3f, 1e-6f);
+    T2D_CHECK_NEAR(after[scene->rig_index]->sys_building().progress(), 0.2f, 1e-6f);
 
     // --- the unlocks: the warehouse was locked, and is locked again --------------------------------
     T2D_CHECK_EQ(loaded->unlocks.size(), 2u);
@@ -468,9 +499,159 @@ T2D_TEST(a_layer_round_trips_through_a_save) {
     T2D_CHECK_EQ(t2d::save::encode(make_test_save(*scene, content, session)), bytes);
     // What came back writes the same file: the round trip loses nothing.
     const t2d::save::File resaved =
-        make_game_save(*loaded->world, loaded->session, loaded->unlocks, loaded->research, loaded->builds,
+        make_game_save(*loaded->world, loaded->session, loaded->unlocks, loaded->research,
                        loaded->world_seconds, loaded->camera_center, loaded->camera_zoom, content.registry);
     T2D_CHECK_EQ(t2d::save::encode(resaved), bytes);
+}
+
+T2D_TEST(a_building_is_saved_exactly_as_the_old_format_wrote_it) {
+    // A plot going up is saved as the target it will become with under_construction set, plus its BUIL
+    // record: the bytes are the ones a build without system buildings wrote, so old and new builds read
+    // each other's saves (docs/SAVE.md).
+    Fixture content;
+    const std::optional<BuiltScene> scene = build_scene(content);
+    T2D_REQUIRE(scene.has_value());
+    const std::optional<t2d::save::File> decoded =
+        t2d::save::decode(t2d::save::encode(make_test_save(*scene, content, test_session())));
+    T2D_REQUIRE(decoded.has_value());
+
+    const t2d::save::Chunk* plots_chunk = nullptr;
+    const t2d::save::Chunk* builds_chunk = nullptr;
+    for (const t2d::save::Chunk& chunk : decoded->chunks) {
+        if (chunk.id == game_save_chunk::kPlots) plots_chunk = &chunk;
+        if (chunk.id == game_save_chunk::kBuilds) builds_chunk = &chunk;
+    }
+    T2D_REQUIRE(plots_chunk != nullptr);
+    T2D_REQUIRE(builds_chunk != nullptr);
+
+    struct RawPlot {
+        u8 kind = 0;
+        u32 id = 0;
+        i32 layer = 0;
+        i32 x = 0;
+        i32 y = 0;
+        i32 width = 0;
+        i32 height = 0;
+        bool mirrored = false;
+        bool under_construction = false;
+        bool ticking = false;
+        f32 period = 0.0f;
+        f32 since_last_update = 0.0f;
+        bool drill = false;
+        u32 produced = 0;
+        bool container = false;
+        u32 slots = 0;
+        u8 slot_kind = 0;
+        u32 slot_id = 0;
+        u32 slot_count = 0;
+    };
+    std::vector<RawPlot> plots;
+    {
+        t2d::save::Reader reader(plots_chunk->payload);
+        u32 count = 0;
+        T2D_REQUIRE(reader.read_u32(count));
+        plots.resize(count);
+        for (RawPlot& plot : plots) {
+            T2D_REQUIRE(reader.read_u8(plot.kind) && reader.read_u32(plot.id) &&
+                        reader.read_i32(plot.layer) && reader.read_i32(plot.x) && reader.read_i32(plot.y) &&
+                        reader.read_i32(plot.width) && reader.read_i32(plot.height) &&
+                        reader.read_bool(plot.mirrored) && reader.read_bool(plot.under_construction) &&
+                        reader.read_bool(plot.ticking));
+            if (plot.ticking) {
+                T2D_REQUIRE(reader.read_f32(plot.period) && reader.read_f32(plot.since_last_update));
+            }
+            T2D_REQUIRE(reader.read_bool(plot.drill));
+            if (plot.drill) T2D_REQUIRE(reader.read_u32(plot.produced));
+            T2D_REQUIRE(reader.read_bool(plot.container));
+            if (plot.container) {
+                T2D_REQUIRE(reader.read_u32(plot.slots));
+                for (u32 slot = 0; slot < plot.slots; ++slot) {
+                    u8 kind = 0;
+                    u32 id = 0;
+                    u32 count_in = 0;
+                    T2D_REQUIRE(reader.read_u8(kind) && reader.read_u32(id) && reader.read_u32(count_in));
+                    if (slot == 0) {
+                        plot.slot_kind = kind;
+                        plot.slot_id = id;
+                        plot.slot_count = count_in;
+                    }
+                }
+            }
+        }
+        T2D_CHECK(reader.empty());
+    }
+    T2D_REQUIRE(plots.size() == 5u);
+
+    // The warehouse (index 2): the target's identity, under construction, its stone, its mirroring.
+    const RawPlot& bin = plots[scene->bin_index];
+    T2D_CHECK_EQ(bin.kind, static_cast<u8>(ContentKind::Warehouse));
+    T2D_CHECK_EQ(bin.id, scene->bin);
+    T2D_CHECK_EQ(bin.layer, 2);
+    T2D_CHECK_EQ(bin.x, 4);
+    T2D_CHECK_EQ(bin.y, 4);
+    T2D_CHECK_EQ(bin.width, 1);
+    T2D_CHECK_EQ(bin.height, 1);
+    T2D_CHECK(bin.mirrored);
+    T2D_CHECK(bin.under_construction);
+    T2D_CHECK_FALSE(bin.ticking);
+    T2D_CHECK_FALSE(bin.drill);
+    T2D_CHECK(bin.container);
+    T2D_CHECK_EQ(bin.slots, 1u);
+    T2D_CHECK_EQ(bin.slot_kind, static_cast<u8>(ContentKind::Item));
+    T2D_CHECK_EQ(bin.slot_id, scene->stone);
+    T2D_CHECK_EQ(bin.slot_count, 10u);
+
+    // The drill (index 3): the target's identity, its cadence and what it had produced.
+    const RawPlot& rig = plots[scene->rig_index];
+    T2D_CHECK_EQ(rig.kind, static_cast<u8>(ContentKind::Drill));
+    T2D_CHECK_EQ(rig.id, scene->rig);
+    T2D_CHECK(rig.under_construction);
+    T2D_CHECK(rig.ticking);
+    T2D_CHECK(rig.period > 0.0f);
+    T2D_CHECK_NEAR(rig.since_last_update, 1.25f, 1e-6f);
+    T2D_CHECK(rig.drill);
+    T2D_CHECK_EQ(rig.produced, 7u);
+    T2D_CHECK_FALSE(rig.container);
+
+    // The task block (index 4) was finished before the save: an ordinary plot.
+    T2D_CHECK_FALSE(plots[scene->task_index].under_construction);
+
+    // BUIL: a count, then (plot index, elapsed, seconds) per system building, in PLOT order.
+    {
+        t2d::save::Reader reader(builds_chunk->payload);
+        u32 count = 0;
+        T2D_REQUIRE(reader.read_u32(count));
+        T2D_CHECK_EQ(count, 2u);
+        std::vector<std::tuple<u32, f32, f32>> records;
+        for (u32 index = 0; index < count; ++index) {
+            u32 plot = 0;
+            f32 elapsed = 0.0f;
+            f32 seconds = 0.0f;
+            T2D_REQUIRE(reader.read_u32(plot) && reader.read_f32(elapsed) && reader.read_f32(seconds));
+            records.emplace_back(plot, elapsed, seconds);
+        }
+        T2D_CHECK(reader.empty());
+        T2D_REQUIRE(records.size() == 2u);
+        T2D_CHECK_EQ(std::get<0>(records[0]), static_cast<u32>(scene->bin_index));
+        T2D_CHECK_NEAR(std::get<1>(records[0]), 3.0f, 1e-6f);
+        T2D_CHECK_NEAR(std::get<2>(records[0]), 10.0f, 1e-6f);
+        T2D_CHECK_EQ(std::get<0>(records[1]), static_cast<u32>(scene->rig_index));
+        T2D_CHECK_NEAR(std::get<1>(records[1]), 1.0f, 1e-6f);
+        T2D_CHECK_NEAR(std::get<2>(records[1]), 5.0f, 1e-6f);
+    }
+
+    // Those bytes load back: the old format's own reading - a target under construction plus a BUIL
+    // record - is what this build turns into a system building and its target.
+    GameLoadReport report;
+    const std::optional<GameSaveData> loaded =
+        load_game_save(*decoded, content.registry, content.definitions, &report);
+    T2D_REQUIRE(loaded.has_value());
+    const Tile* loaded_bin = loaded->world->layer().plots()[scene->bin_index].get();
+    T2D_REQUIRE(loaded_bin != nullptr);
+    T2D_CHECK(loaded_bin->is_sys_building());
+    const Tile* loaded_bin_target = loaded->world->layer().build_target(*loaded_bin);
+    T2D_REQUIRE(loaded_bin_target != nullptr);
+    T2D_CHECK_EQ(loaded_bin_target->id(), scene->bin);
 }
 
 T2D_TEST(a_save_follows_its_names_into_another_registry) {
@@ -507,19 +688,28 @@ T2D_TEST(a_save_follows_its_names_into_another_registry) {
     T2D_CHECK(report.ok);
     const std::vector<std::unique_ptr<Tile>>& plots = loaded->world->layer().plots();
     T2D_REQUIRE(plots.size() == 5u);
-    // The names came across; the ids are the ones this build hands out.
-    T2D_CHECK_EQ(plots[scene->rig_index]->id(), other_rig);
-    T2D_CHECK_EQ(plots[scene->bin_index]->id(), other_bin);
-    T2D_CHECK_EQ(plots[scene->bin_index]->kind(), ContentKind::Warehouse);
+    // The names came across; the ids are the ones this build hands out. The two sweeps are system
+    // buildings standing in for their targets, so the target carries the kind and the id.
     const Tile* bin = plots[scene->bin_index].get();
     T2D_REQUIRE(bin != nullptr);
-    T2D_CHECK_EQ(bin->container().count_of(ContentKind::Item, other_stone), 10u);
+    T2D_CHECK(bin->is_sys_building());
+    const Tile* bin_target = loaded->world->layer().build_target(*bin);
+    T2D_REQUIRE(bin_target != nullptr);
+    T2D_CHECK_EQ(bin_target->kind(), ContentKind::Warehouse);
+    T2D_CHECK_EQ(bin_target->id(), other_bin);
+    T2D_REQUIRE(bin_target->has_container());
+    T2D_CHECK_EQ(bin_target->container().count_of(ContentKind::Item, other_stone), 10u);
     T2D_CHECK_FALSE(loaded->unlocks.unlocked(ContentKind::Warehouse, other_bin));
     T2D_CHECK_EQ(loaded->world->layer().entity_count(), 2u);
     const Tile* drill = plots[scene->rig_index].get();
     T2D_REQUIRE(drill != nullptr);
-    T2D_CHECK_EQ(drill->produced(), 7u);
-    T2D_CHECK_NEAR(loaded->builds.progress_of(plots[scene->rig_index].get()), 0.2f, 1e-6f);
+    T2D_CHECK(drill->is_sys_building());
+    T2D_CHECK_NEAR(drill->sys_building().progress(), 0.2f, 1e-6f);
+    const Tile* drill_target = loaded->world->layer().build_target(*drill);
+    T2D_REQUIRE(drill_target != nullptr);
+    T2D_CHECK_EQ(drill_target->kind(), ContentKind::Drill);
+    T2D_CHECK_EQ(drill_target->id(), other_rig);
+    T2D_CHECK_EQ(drill_target->produced(), 7u);
     // The task block's footprint and container came across by name too.
     const Tile* task_block = plots[scene->task_index].get();
     T2D_REQUIRE(task_block != nullptr);
@@ -622,8 +812,8 @@ T2D_TEST(a_world_with_no_layer_saves_a_file_that_cannot_load) {
     (void)content.add_item("stone");
     const MineWorld world(5, LayerShape{4, 4, 1});
     const SessionConfig session;
-    const t2d::save::File file = make_game_save(world, session, BuildingUnlocks{}, ResearchState{},
-                                                BuildAnimation{}, 0.0f, t2d::Vec2{}, 1.0f, content.registry);
+    const t2d::save::File file = make_game_save(world, session, BuildingUnlocks{}, ResearchState{}, 0.0f,
+                                                t2d::Vec2{}, 1.0f, content.registry);
     T2D_CHECK_EQ(file.game, std::string("mine"));
     GameLoadReport report;
     T2D_CHECK_FALSE(load_game_save(file, content.registry, content.definitions, &report).has_value());
@@ -659,6 +849,13 @@ T2D_TEST(a_save_whose_plots_no_longer_fit_is_refused) {
     // plot, and the load refuses instead of returning a world that is missing it.
     t2d::save::File edited = *decoded;
     for (t2d::save::Chunk& chunk : edited.chunks) {
+        // The two edited floor plots are not builds: the BUIL chunk is emptied to match the PLOT chunk.
+        if (chunk.id == game_save_chunk::kBuilds) {
+            t2d::save::Writer writer;
+            writer.write_u32(0);
+            chunk.payload = writer.finish();
+            continue;
+        }
         if (chunk.id != game_save_chunk::kPlots) continue;
         const ContentId dirt = content.registry.find(ContentKind::Floor, "dirt");
         t2d::save::Writer writer;
@@ -749,10 +946,67 @@ T2D_TEST(a_save_whose_build_records_disagree_with_its_plots_is_refused) {
     refuses(with_builds(*decoded, {{0u, 1.0f, 5.0f}}), "not under construction");
     // The same plot named twice.
     refuses(with_builds(*decoded, {{bin, 3.0f, 10.0f}, {rig, 1.0f, 5.0f}, {rig, 1.0f, 5.0f}}), "twice");
-    // A sweep that had already run out is not a sweep in progress.
+    // A sweep that had already run out is not a sweep in progress, nor is one that never started, nor
+    // one with a negative elapsed time, nor one that takes no time at all.
     refuses(with_builds(*decoded, {{bin, 10.0f, 10.0f}, {rig, 1.0f, 5.0f}}), "cannot be restored");
+    refuses(with_builds(*decoded, {{bin, 11.0f, 10.0f}, {rig, 1.0f, 5.0f}}), "cannot be restored");
+    refuses(with_builds(*decoded, {{bin, -1.0f, 10.0f}, {rig, 1.0f, 5.0f}}), "cannot be restored");
+    refuses(with_builds(*decoded, {{bin, 0.0f, 0.0f}, {rig, 1.0f, 5.0f}}), "cannot be restored");
     // A record for a plot the save does not have.
     refuses(with_builds(*decoded, {{9u, 1.0f, 5.0f}}), "has 5 plots");
+}
+
+T2D_TEST(a_build_in_progress_resumes_after_a_load_and_completes_with_its_event) {
+    // A sweep is a system building with a target beside the layer; a load brings both back and the
+    // build continues from where it was, firing the completed event on the tick it ends
+    // (docs/GAME_DESIGN.md section 1.57, docs/SAVE.md).
+    Fixture content;
+    const std::optional<BuiltScene> scene = build_scene(content);
+    T2D_REQUIRE(scene.has_value());
+    const std::optional<t2d::save::File> decoded =
+        t2d::save::decode(t2d::save::encode(make_test_save(*scene, content, test_session())));
+    T2D_REQUIRE(decoded.has_value());
+    GameLoadReport report;
+    const std::optional<GameSaveData> loaded =
+        load_game_save(*decoded, content.registry, content.definitions, &report);
+    T2D_REQUIRE(loaded.has_value());
+    T2D_CHECK(report.ok);
+    MineLayer& layer = loaded->world->layer();
+    build_log.clear();
+    loaded->world->events().submit(kBuildCompletedEvent, &note_build_completed);
+
+    // Six seconds on: the rig (1 s into 5) finishes and fires; the warehouse (3 s into 10) is at 9 s.
+    T2D_CHECK_EQ(loaded->world->tick(6.0f), 0u);
+    T2D_REQUIRE(build_log.size() == 1u);
+    T2D_CHECK_EQ(build_log[0], std::string("rig:2,2"));
+    Tile* rig = layer.plot_at(2, GridPos{2, 2});
+    T2D_REQUIRE(rig != nullptr);
+    T2D_CHECK_FALSE(rig->is_sys_building());
+    T2D_CHECK(rig->is_drill());
+    T2D_CHECK_EQ(rig->id(), scene->rig);
+    T2D_CHECK_EQ(layer.ticking_count(), 1u);
+    const Tile* bin = layer.plot_at(2, GridPos{4, 4});
+    T2D_REQUIRE(bin != nullptr);
+    T2D_CHECK(bin->is_sys_building());
+    T2D_CHECK_MSG(std::abs(bin->sys_building().progress() - 0.9f) < 1e-4f, "progress: {}",
+                  bin->sys_building().progress());
+    const Tile* bin_target = layer.build_target(*bin);
+    T2D_REQUIRE(bin_target != nullptr);
+    T2D_CHECK_EQ(bin_target->container().total(), 10u);
+
+    // One more second: the warehouse's sweep ends, its event fires, and the warehouse takes the cells
+    // with the stone it held still in it.
+    T2D_CHECK_EQ(loaded->world->tick(1.0f), 1u); // the finished rig took its turn
+    T2D_REQUIRE(build_log.size() == 2u);
+    T2D_CHECK_EQ(build_log[1], std::string("bin:4,4"));
+    Tile* bin_plot = layer.plot_at(2, GridPos{4, 4});
+    T2D_REQUIRE(bin_plot != nullptr);
+    T2D_CHECK_FALSE(bin_plot->is_sys_building());
+    T2D_CHECK_EQ(bin_plot->id(), scene->bin);
+    T2D_REQUIRE(bin_plot->has_container());
+    T2D_CHECK_EQ(bin_plot->container().total(), 10u);
+    T2D_CHECK_EQ(bin_plot->container().count_of(ContentKind::Item, scene->stone), 10u);
+    T2D_CHECK(layer.build_target(*bin_plot) == nullptr);
 }
 
 T2D_TEST(a_mirrored_plots_are_counted_again_after_a_load) {
@@ -782,7 +1036,7 @@ T2D_TEST(a_mirrored_plots_are_counted_again_after_a_load) {
     MineWorld world{9, LayerShape{6, 4, 1}};
     world.install_layer(std::move(layer), report);
     const std::optional<t2d::save::File> decoded = t2d::save::decode(t2d::save::encode(
-        make_game_save(world, test_session(), BuildingUnlocks{}, ResearchState{}, BuildAnimation{}, 2.0f,
+        make_game_save(world, test_session(), BuildingUnlocks{}, ResearchState{}, 2.0f,
                        t2d::Vec2{1.0f, 2.0f}, 1.5f, content.registry)));
     T2D_REQUIRE(decoded.has_value());
     GameLoadReport load_report;

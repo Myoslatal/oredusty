@@ -19,6 +19,7 @@
 #pragma once
 
 #include <mine/content_loader.h>
+#include <mine/events.h>
 #include <mine/layer_rules.h>
 #include <mine/mod_api.h>
 #include <mine/registry.h>
@@ -30,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -169,14 +171,25 @@ public:
     int api_register_tile_type(void* self, const MineTileTypeDesc* desc);
     int api_override_component_interface(void* self, u64 type_id, u32 interface_id, u32 expected_version,
                                          const void* replacement, const void** previous);
+    int api_submit_event_trigger(void* self, const char* event, MineEventTriggerFn trigger);
+    int api_submit_event_info_trigger(void* self, const char* event, MineEventInfoTriggerFn trigger);
 
 private:
+    /// One trigger a module submitted while its on_load() ran. The host owns the record and keeps it at
+    /// a stable address: that address is the event table's context, and what remove_context() removes
+    /// by. The record is removed from the table before the module's code goes away, so the function
+    /// pointers inside it are never called after the library is unloaded.
+    struct EventTrigger {
+        MineEventTriggerFn plain = nullptr;
+        MineEventInfoTriggerFn informed = nullptr;
+    };
     struct Slot {
         LoadedMod loaded;
         /// The mod's own manifest, kept alive so mod_value() can read it while the module runs.
         std::optional<t2d::EcfgDocument> document;
         std::optional<t2d::Module> module;
         const MineModDesc* desc = nullptr;
+        std::vector<std::unique_ptr<EventTrigger>> event_triggers;
     };
 
     [[nodiscard]] Slot* slot_from(void* self);
@@ -194,6 +207,14 @@ private:
     [[nodiscard]] bool load_native(Slot& slot, const ModManifest& manifest);
     [[nodiscard]] Slot* loaded_slot(void* self, const char* what);
     void restore_slot_overrides(usize slot);
+    /// The event table's bridges for a module's C callbacks: the context is the EventTrigger record the
+    /// host keeps for that submission.
+    static void event_trigger_plain(void* context);
+    static void event_trigger_informed(void* context, std::string_view info, GridPos position);
+    /// Takes every trigger this slot submitted off the game's event table, then forgets the records. The
+    /// runtime context must still be alive (unload removes before clearing it; a failed on_load removes
+    /// before the library is closed).
+    void remove_slot_event_triggers(Slot& slot);
     void record_error(Slot& slot, std::string message);
 
     std::vector<Slot> slots_;

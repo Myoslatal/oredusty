@@ -113,6 +113,14 @@ template <class... Args>
     return std::vformat(pattern, std::make_format_args(args...));
 }
 
+/// The screen's own reaction to a build finishing: the log line a player's bug report carries. It is a
+/// trigger on the whole game's event table - code, not save state - submitted once at startup by
+/// install_event_triggers() and living as long as the content does, so every world and layer the screen
+/// builds or loads fires it (docs/GAME_DESIGN.md sections 1.57 and 1.58).
+void log_build_completed(std::string_view name, GridPos at) {
+    T2D_INFO("world: built {} at {},{}", name, at.x, at.y);
+}
+
 /// The game's own content pack: the "content" directory beside the executable, which is where a game
 /// that has been copied somewhere finds itself (content_search.h) - and a build tree has one too, put
 /// there by the build, so that what runs is what was built. The source tree is the fallback for a run
@@ -297,6 +305,10 @@ void MineApp::on_start() {
     // The game's content, its packs and its mods, loaded once at startup: a session reports what it
     // has before anything is created, and the sandbox reloads the same set with F5.
     (void)load_content();
+    // The screen's own trigger goes onto the whole game's event table once, after the first load: it
+    // lives as long as the content does, so a new world, a load and an F5 reload all keep it without
+    // resubmitting anything (docs/GAME_DESIGN.md sections 1.57 and 1.58).
+    install_event_triggers();
     menu_.set_mode(options_.session.mode);
     menu_.set_seed(options_.session.seed);
     session_ = options_.session;
@@ -353,7 +365,6 @@ void MineApp::on_start() {
 }
 
 void MineApp::on_update(f32 delta_seconds) {
-    building_.advance(delta_seconds);
     // The world's own clock: what a drill's top is turned by (section 1.38). It runs on the frame's time and
     // not on the wall clock, so a paused or headless run turns at the speed the frames say.
     world_seconds_ += delta_seconds;
@@ -1316,13 +1327,14 @@ void MineApp::open_world() {
     // A new mine starts the automatic save's clock again: the period counts from the last save, and
     // this is a fresh world (docs/GAME_DESIGN.md section 1.47).
     autosave_elapsed_ = 0.0f;
-    // A new mine replaces the one that was in memory, **plots and all**: a sweep still running belongs to a
-    // plot that is about to be destroyed, so the sweeps are forgotten *before* the world is replaced.
-    // BuildAnimation::clear() finishes the plots it holds and therefore needs them to still be alive
-    // (mine/build_animation.h); enter_mine_layer() would call it, but by then the old layer is gone.
-    building_.clear();
+    // A new mine replaces the one that was in memory, **plots and all**; a build that was going up was a
+    // system building on the old layer and goes with it.
     const LayerShape shape{options_.grid_width, options_.grid_height, options_.tile_layers};
     world_ = MineWorld(session_.seed, shape);
+    // The world (and the layer it plays) hears the whole game's event table, so the screen's trigger -
+    // and any mod's - is already on it: a new world never resubmits triggers (docs/GAME_DESIGN.md
+    // sections 1.57 and 1.58).
+    world_.use_events(content_.runtime()->event_table());
     configure_world_generator();
     screen_ = Screen::World;
     world_pointer_.reset();
@@ -1389,8 +1401,8 @@ bool MineApp::save_game() {
         return false;
     }
     const t2d::save::File save =
-        make_game_save(world_, session_, unlocked_, research_, building_, world_seconds_,
-                       world_camera_.centre(), world_camera_.zoom(), registry_);
+        make_game_save(world_, session_, unlocked_, research_, world_seconds_, world_camera_.centre(),
+                       world_camera_.zoom(), registry_);
     const std::string path = save_file_path();
     std::string error;
     if (!t2d::save::write_file(path, save, &error)) {
@@ -1452,12 +1464,15 @@ bool MineApp::load_game_file(const std::string& path) {
         set_status(format_localized(locale_.text("world.load.failed"), file_path, report.error), true);
         return false;
     }
-    // A save is the whole mine: the sweeps of the old one belong to plots that are about to be
-    // destroyed, and a drag in progress belongs to a drop in it. Both are let go while that layer is
-    // still alive (mine/build_animation.h, mine/pointer_drag.h).
-    building_.clear();
+    // A save is the whole mine: a drag in progress belongs to a drop in the layer that is about to be
+    // destroyed, so it is let go first (mine/pointer_drag.h). Builds in progress came back as system
+    // buildings with the layer itself.
     world_drag_ = PointerDrag{};
     world_ = std::move(*loaded->world);
+    // The loaded world (and the layer the save brought) moves onto the whole game's event table: triggers
+    // are code and are not saved, so the table - not the world - is where they kept living
+    // (docs/GAME_DESIGN.md sections 1.57 and 1.58).
+    world_.use_events(content_.runtime()->event_table());
     // The session is the save's, and the generator is chosen from it: a story save walks the story's
     // layers, an endless one the empty layer endless mode has until its rules are designed.
     session_ = loaded->session;
@@ -1466,7 +1481,6 @@ bool MineApp::load_game_file(const std::string& path) {
     configure_world_generator();
     unlocked_ = std::move(loaded->unlocks);
     research_ = std::move(loaded->research);
-    building_ = std::move(loaded->builds);
     world_seconds_ = loaded->world_seconds;
     // The camera comes back where it was, in the window that is drawing it: the save holds the view,
     // not the window, so the viewport is this frame's size (the first frame after a load is drawn at it).
@@ -2044,7 +2058,8 @@ void MineApp::draw_research_tooltip() {
 }
 
 void MineApp::enter_mine_layer(i32 index) {
-    building_.clear();
+    // The event table is the world's and stays: triggers submitted on it hear what building in the new
+    // layer finishes (docs/GAME_DESIGN.md section 1.57).
     sidebar_.rebuild(registry_, content_.report().definitions, unlocked_);
     // A new layer is another mine: whatever was selected belongs to the one being left, and the press
     // that is halfway through a double click does too (docs/GAME_DESIGN.md section 1.31).
@@ -2301,17 +2316,17 @@ const types::Tile* MineApp::selected_plot() const {
     if (!has_selection_ || !world_.has_layer()) return nullptr;
     if (!world_.layer().inside(selected_cell_)) return nullptr;
     const types::Tile* plot = world_.layer().top_plot_at(selected_cell_);
-    // A plot that is still going up is not a selection: it is not finished, so it is not something the
-    // player has, and it is not the warehouse a build is paid out of either (docs/GAME_DESIGN.md 1.40).
-    if (plot != nullptr && plot->under_construction()) return nullptr;
+    // A plot that is still going up is not a selection: it is the system building until its sweep ends,
+    // and that has no container at all, so it is not something the player has or can pay with
+    // (docs/GAME_DESIGN.md section 1.57).
     return plot != nullptr && plot->has_container() ? plot : nullptr;
 }
 
 void MineApp::select_at(GridPos cell) {
     const types::Tile* plot = world_.layer().top_plot_at(cell);
-    // A building that is still going up cannot be selected - it is in the same class as scenery that holds
-    // nothing: the double click is ignored and does not change what is selected (docs/GAME_DESIGN.md 1.40).
-    if (plot != nullptr && plot->under_construction()) plot = nullptr;
+    // A building that is still going up is the system building and has no container, so it is in the
+    // same class as scenery that holds nothing: the double click is ignored and does not change what is
+    // selected (docs/GAME_DESIGN.md sections 1.40, 1.57).
     if (plot == nullptr || !plot->has_container()) {
         // A double click on scenery, or on ground, selects nothing - and it does **not** put down what is
         // selected either: the designer asked for the selection to stay when the pointer looks elsewhere,
@@ -2510,6 +2525,16 @@ std::string MineApp::world_cell_text(GridPos cell) const {
     }
     const types::Tile* plot = world_.layer().top_plot_at(cell);
     if (plot == nullptr) return std::string{locale_.text("sandbox.cell.empty")};
+    // A plot that is going up is the system building; what a viewer wants to read is what it will
+    // become, its footprint and how far the sweep has got (docs/GAME_DESIGN.md section 1.57).
+    if (plot->is_sys_building()) {
+        if (const types::Tile* target = world_.layer().build_target(*plot); target != nullptr) {
+            return format_localized(locale_.text("world.cell.building"), content_kind_name(target->kind()),
+                                    target->id(), content_name(target->kind(), target->id()),
+                                    target->width(), target->height(), target->anchor().x,
+                                    target->anchor().y, plot->sys_building().progress() * 100.0f);
+        }
+    }
     std::string text = format_localized(locale_.text("world.cell.plot"), content_kind_name(plot->kind()),
                                         plot->id(), content_name(plot->kind(), plot->id()), plot->width(),
                                         plot->height(), plot->anchor().x, plot->anchor().y);
@@ -2631,14 +2656,21 @@ void MineApp::handle_world_input(f32 delta_seconds) {
                     if (!can_afford(stock, registry_, picked->materials, &short_of)) {
                         T2D_INFO("world: {} cannot be paid for: {}", picked->name, short_of);
                         set_status(format_localized(locale_.text("world.build.short"), picked->name, short_of), true);
-                    } else if (types::Tile* plot = layer.place(registry_, content_.report().definitions, where,
-                                                               nullptr);
-                               plot != nullptr) {
-                        pay_for(stock, registry_, picked->materials);
-                        T2D_INFO("world: built {} at {},{}", picked->name, cell.x, cell.y);
-                        // The scan line sweeps it once, over the time its entry says (section 1.37).
-                        building_.start(plot, picked->seconds);
-                        sidebar_.clear_selection();
+                    } else {
+                        // The placement stands as a system building for the seconds its entry says, then
+                        // fires the completed event and becomes the plot it was building
+                        // (docs/GAME_DESIGN.md section 1.57). A zero-second build is already the target
+                        // when place_sys_building returns.
+                        LayerBuildReport build_report;
+                        if (layer.place_sys_building(registry_, content_.report().definitions, where,
+                                                     picked->seconds, &build_report) != nullptr) {
+                            pay_for(stock, registry_, picked->materials);
+                            T2D_INFO("world: building {} at {},{} ({}s)", picked->name, cell.x, cell.y,
+                                     picked->seconds);
+                            sidebar_.clear_selection();
+                        } else {
+                            for (const std::string& error : build_report.errors) T2D_WARN("world: {}", error);
+                        }
                     }
                 }
             }
@@ -3574,29 +3606,42 @@ t2d::Aabb2 MineApp::plot_box_on_screen(const types::Tile& plot) const {
     return t2d::Aabb2{top_left, bottom_right};
 }
 
+void MineApp::install_event_triggers() {
+    // Submitted once, to the whole game's event table (RuntimeContext::events): it lives as long as the
+    // content does, so a new world, a load and an F5 reload all keep it. A mod's triggers are the mod
+    // host's to submit while it loads and remove before it unloads (docs/GAME_DESIGN.md sections 1.57
+    // and 1.58).
+    content_.runtime()->events().submit(kBuildCompletedEvent, &log_build_completed);
+}
+
 void MineApp::draw_builds(ore::RenderFrame& frame, const ore::Mat4& view_projection) {
-    for (const BuildAnimation::Build& build : building_.builds()) {
-        if (build.plot == nullptr) continue;
-        const t2d::Aabb2 cell = plot_box_on_screen(*build.plot);
-        const f32 done = build.progress();
+    // What is going up is a system building standing in for the target it will become: the sweep is cut
+    // out of the **target's** complete preview, over the whole footprint (docs/GAME_DESIGN.md sections
+    // 1.37, 1.57).
+    const MineLayer& layer = world_.layer();
+    for (const std::unique_ptr<types::Tile>& plot : layer.plots()) {
+        if (!plot->is_sys_building()) continue;
+        const types::Tile* target = layer.build_target(*plot);
+        if (target == nullptr) continue;
+        const t2d::Aabb2 cell = plot_box_on_screen(*plot);
+        const f32 done = plot->sys_building().progress();
         // The scan line comes up from the bottom: what is **below** it has been scanned, so that is the part
-        // of the picture that is shown - the plot's own **complete preview**, cut where the line is, so a
+        // of the picture that is shown - the target's own **complete preview**, cut where the line is, so a
         // drill's sweep shows its base **and** the top over it rather than the base alone (sections 1.37,
         // 1.39). The preview is asked for at zero seconds: a machine that is not built yet does not turn
         // (section 1.40).
         const f32 line = cell.max.y - cell.height() * done;
         const t2d::Aabb2 shown{t2d::Vec2{cell.min.x, line}, cell.max};
-        const ContentEntry* entry = registry_.find(build.plot->kind(), build.plot->id());
+        const ContentEntry* entry = registry_.find(target->kind(), target->id());
         if (entry == nullptr) continue;
-        const types::TilePreview preview = build.plot->get_preview(0.0f);
+        const types::TilePreview preview = target->get_preview(0.0f);
         bool drew_a_picture = false;
         for (const types::PreviewImage& image : preview.images) {
-            const auto texture =
-                content_textures_.find(image_key(build.plot->kind(), entry->name, image.part));
+            const auto texture = content_textures_.find(image_key(target->kind(), entry->name, image.part));
             // No picture: nothing to cut - the sweep line alone says it is going up.
             if (texture == content_textures_.end()) continue;
             // The same cut as the single-picture case, and the same mirroring the map draws it with: the uv
-            // rectangle keeps the bottom `done` of the picture and the rectangle is the part of the cell
+            // rectangle keeps the bottom "done" of the picture and the rectangle is the part of the cell
             // below the line.
             const t2d::Aabb2 uv = image.mirrored
                                       ? t2d::Aabb2{t2d::Vec2{1.0f, 1.0f - done}, t2d::Vec2{0.0f, 1.0f}}
@@ -3608,7 +3653,7 @@ void MineApp::draw_builds(ore::RenderFrame& frame, const ore::Mat4& view_project
         }
         if (!drew_a_picture) {
             // Content with no picture at all still has something going up: the colour its name derives,
-            // cut the same way (the layer skips the plot while it is being built).
+            // cut the same way (the layer skips the system building).
             batch_->begin(frame, view_projection, *text_->texture(), sampler_->handle());
             batch_->draw_rect(shown, dim_color(debug_color_for(entry->name), 0.45f));
             batch_->end();
@@ -3724,11 +3769,18 @@ void MineApp::draw_world_overlay() {
                       kPalette.panel_edge);
     draw_line(badge.min.x + padding, badge.min.y + inset, body_px_, kPalette.accent, where);
 
-    // The pointer marks the cell the game's actions would apply to (docs/GAME_DESIGN.md section 3).
+    // The pointer marks what is **under it**: the whole plot its cell belongs to, so hovering a 2x1 task
+    // block frames both cells the way a selection does, a 1x1 floor is still one cell, and a cell with
+    // nothing on it keeps the bare cell box (docs/GAME_DESIGN.md section 1.56).
     if (world_pointer_.has_value()) {
-        const t2d::Vec2 at = world_camera_.screen_of(t2d::Vec2{static_cast<f32>(world_pointer_->x),
-                                                               static_cast<f32>(world_pointer_->y)});
-        batch_->draw_rect_outline(t2d::Aabb2{at, t2d::Vec2{at.x + cell, at.y + cell}}, 2.0f, kPalette.accent);
+        if (const types::Tile* plot = world_.layer().top_plot_at(*world_pointer_); plot != nullptr) {
+            batch_->draw_rect_outline(plot_box_on_screen(*plot), 2.0f, kPalette.accent);
+        } else {
+            const t2d::Vec2 at = world_camera_.screen_of(t2d::Vec2{static_cast<f32>(world_pointer_->x),
+                                                                   static_cast<f32>(world_pointer_->y)});
+            batch_->draw_rect_outline(t2d::Aabb2{at, t2d::Vec2{at.x + cell, at.y + cell}}, 2.0f,
+                                      kPalette.accent);
+        }
     }
 
     // What a double click selected is marked **where it is**, not only at the top of the screen: a box round
@@ -3810,11 +3862,12 @@ void MineApp::draw_world_overlay() {
         const types::Container container = selected->container();
         draw_container_panel(selection_panel(*selected, area), container);
     }
-    // The scan line over every plot that is going up (docs/GAME_DESIGN.md section 1.37).
-    for (const BuildAnimation::Build& build : building_.builds()) {
-        if (build.plot == nullptr) continue;
-        const t2d::Aabb2 box = plot_box_on_screen(*build.plot);
-        const f32 scan_line = box.max.y - box.height() * build.progress();
+    // The scan line over every plot that is going up: every system building, at its own progress
+    // (docs/GAME_DESIGN.md sections 1.37, 1.57).
+    for (const std::unique_ptr<types::Tile>& plot : world_.layer().plots()) {
+        if (!plot->is_sys_building()) continue;
+        const t2d::Aabb2 box = plot_box_on_screen(*plot);
+        const f32 scan_line = box.max.y - box.height() * plot->sys_building().progress();
         batch_->draw_rect(
             t2d::Aabb2{t2d::Vec2{box.min.x, scan_line - 2.0f}, t2d::Vec2{box.max.x, scan_line}},
             kPalette.accent);
@@ -3963,11 +4016,12 @@ MineApp::ImagePassCost MineApp::draw_world_layer(ore::RenderFrame& frame, const 
         };
         layer.for_each_plot_in(visible, [&](const types::Tile& plot) {
             if (plot.layer() != tile_layer) return;
-            // A plot that is still going up is **not** drawn here: only the part the sweep has reached
-            // exists yet, and draw_builds draws that part from the plot's complete preview - the rest
-            // shows what is underneath it, which is what an unfinished building looks like
-            // (docs/GAME_DESIGN.md sections 1.37, 1.40).
-            if (plot.under_construction()) return;
+            // A plot that is still going up is the system building, which has no picture of its own and
+            // is not drawn here: only the part the sweep has reached exists yet, and draw_builds draws
+            // that part from the target's complete preview - the rest shows what is underneath it,
+            // which is what an unfinished building looks like (docs/GAME_DESIGN.md sections 1.37, 1.40,
+            // 1.57).
+            if (plot.is_sys_building()) return;
             const ContentEntry* entry = registry_.find(plot.kind(), plot.id());
             if (entry == nullptr) return;   // the content is gone: there is nothing to draw it with
             const t2d::Vec2 at = camera.screen_of(
@@ -3992,10 +4046,10 @@ MineApp::ImagePassCost MineApp::draw_world_layer(ore::RenderFrame& frame, const 
             if (plot.is_drill() &&
                 content_textures_.find(image_key(plot.kind(), entry->name, "top")) != content_textures_.end()) {
                 const t2d::Aabb2 art = plot.mirrored() ? mirrored_uv : full_uv;
-                // A machine that is still going up does not run, so its top does not turn: it is drawn as
-                // a still frame until the build is done, and turns by the world's clock from then on
-                // (docs/GAME_DESIGN.md section 1.40).
-                const f32 turn = plot.under_construction() ? 0.0f : plot.spin_angle(world_seconds_);
+                // A machine that is still going up is not drawn here at all (it is the system building,
+                // drawn by draw_builds from the target's preview at zero seconds): what reaches this
+                // line turns by the world's clock (docs/GAME_DESIGN.md sections 1.40, 1.57).
+                const f32 turn = plot.spin_angle(world_seconds_);
                 add_quad(Quad{key, rect, art, 0.0f});
                 add_quad(Quad{image_key(plot.kind(), entry->name, "top"), rect, art, turn,
                                plot.spin_origin()});

@@ -163,35 +163,24 @@ struct PreviewFunctions {
     TilePreview (*get_preview)(const void* shared, void* data, f32 seconds);
 };
 
-// --- building ------------------------------------------------------------------------------------
-inline constexpr u32 kMaxBuildingMaterials = 4;
-
-/// One price line: a kind, an id and how many are needed.
-struct BuildingMaterial {
-    u32 kind;
-    u32 id;
-    u32 count;
-};
-
-/// The definition of a building: how long it takes and what it costs.
-struct BuildingShared {
-    f32 seconds;
-    u32 material_count;
-    BuildingMaterial materials[kMaxBuildingMaterials];
-};
-
-/// The instance state: whether it is still going up, and how far the build has got.
-struct BuildingData {
-    u8 under_construction;
+// --- system building -----------------------------------------------------------------------------
+/// The instance state of the system building: the plot it will become (a kind and the registry id in
+/// force when it was placed), how many seconds of building it has accounted for, and how many it takes.
+/// The intermediate plot a placement exists as while it is built (docs/GAME_DESIGN.md section 1.57).
+struct SysBuildingData {
+    u32 target_kind;
+    u32 target_id;
     f32 elapsed;
-    u32 delivered;
+    f32 seconds;
 };
 
-struct BuildingFunctions {
+struct SysBuildingFunctions {
     InterfaceTableHeader header;
-    u8 (*under_construction)(const void* shared, void* data);
-    /// Sets the sweep flag. The build model owns when it changes; the component only stores it.
-    void (*set_under_construction)(const void* shared, void* data, u8 value);
+    /// 0..1; a build that takes no time (seconds <= 0) is complete.
+    f32 (*progress)(const void* shared, void* data);
+    u8 (*finished)(const void* shared, void* data);
+    /// Accounts for \p delta_seconds of building (negative spans clamped to 0); returns finished.
+    u8 (*advance)(const void* shared, void* data, f32 delta_seconds);
 };
 
 // --- drill ---------------------------------------------------------------------------------------
@@ -325,10 +314,8 @@ static_assert(std::is_standard_layout_v<TilePreview> && std::is_trivially_copyab
 static_assert(std::is_standard_layout_v<PreviewShared> && std::is_trivially_copyable_v<PreviewShared>);
 static_assert(std::is_standard_layout_v<PreviewData> && std::is_trivially_copyable_v<PreviewData>);
 static_assert(std::is_standard_layout_v<PreviewFunctions>);
-static_assert(std::is_standard_layout_v<BuildingMaterial> && std::is_trivially_copyable_v<BuildingMaterial>);
-static_assert(std::is_standard_layout_v<BuildingShared> && std::is_trivially_copyable_v<BuildingShared>);
-static_assert(std::is_standard_layout_v<BuildingData> && std::is_trivially_copyable_v<BuildingData>);
-static_assert(std::is_standard_layout_v<BuildingFunctions>);
+static_assert(std::is_standard_layout_v<SysBuildingData> && std::is_trivially_copyable_v<SysBuildingData>);
+static_assert(std::is_standard_layout_v<SysBuildingFunctions>);
 static_assert(std::is_standard_layout_v<DrillJob> && std::is_trivially_copyable_v<DrillJob>);
 static_assert(std::is_standard_layout_v<DrillShared> && std::is_trivially_copyable_v<DrillShared>);
 static_assert(std::is_standard_layout_v<DrillData> && std::is_trivially_copyable_v<DrillData>);
@@ -343,7 +330,7 @@ static_assert(!std::is_polymorphic_v<ClickFunctions>);
 static_assert(!std::is_polymorphic_v<DragFunctions>);
 static_assert(!std::is_polymorphic_v<TickerFunctions>);
 static_assert(!std::is_polymorphic_v<PreviewFunctions>);
-static_assert(!std::is_polymorphic_v<BuildingFunctions>);
+static_assert(!std::is_polymorphic_v<SysBuildingFunctions>);
 static_assert(!std::is_polymorphic_v<DrillFunctions>);
 static_assert(!std::is_polymorphic_v<TaskData>);
 static_assert(!std::is_polymorphic_v<TaskFunctions>);

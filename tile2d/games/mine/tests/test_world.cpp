@@ -3,7 +3,6 @@
 //
 // The content in here is a **test double**: names like "wall" or "dirt" are the fixture's, not the
 // game's - the game names no content at all (docs/GAME_DESIGN.md section 7).
-#include <mine/build_animation.h>
 #include <mine/build_cost.h>
 #include <mine/runtime/content/content_ids.h>
 #include <mine/view_limits.h>
@@ -715,53 +714,50 @@ T2D_TEST(a_building_is_paid_for_out_of_the_warehouse_that_is_selected) {
     T2D_CHECK_FALSE(can_afford(stock, content.registry, unknown, &missing));
 }
 
-T2D_TEST(the_sweep_of_a_build_is_the_models_to_answer_for) {
+T2D_TEST(the_sweep_of_a_build_is_the_layers_system_building_to_answer_for) {
     Fixture content;
     content.add(ContentKind::Warehouse, "bin", /*random_reverse=*/false, /*capacity=*/4);
     const ContentId bin = content.registry.find(ContentKind::Warehouse, "bin");
-    const TileDefinition* definition = content.definitions.find_tile(ContentKind::Warehouse, "bin");
-    T2D_REQUIRE(definition != nullptr);
-    const std::unique_ptr<Tile> plot =
-        make_tile(content.definitions, *definition, content.registry, bin, 1, GridPos{0, 0});
-    T2D_REQUIRE(plot != nullptr);
+    MineLayer layer(0, LayerShape{8, 8, 2}, 1);
+    LayerBuildReport report;
 
-    BuildAnimation sweep;
-    T2D_CHECK(sweep.empty());
-    T2D_CHECK_EQ(sweep.progress_of(plot.get()), 1.0f); // nothing being built: everything is up
-    sweep.start(nullptr, 5.0f);
-    sweep.start(plot.get(), 0.0f); // an entry that says time:0 goes up at once
-    T2D_CHECK(sweep.empty());
-    // An ignored build leaves the plot finished: it is a plot that takes no time, not one going up.
-    T2D_CHECK_FALSE(plot->under_construction());
+    // A plot going up is a system building standing on its cells for its seconds; it is not the plot it
+    // will become until the sweep ends (docs/GAME_DESIGN.md section 1.57).
+    Tile* building = layer.place_sys_building(content.registry, content.definitions,
+                                              at(ContentKind::Warehouse, "bin", 1, 1, 1), 4.0f, &report);
+    T2D_REQUIRE(building != nullptr);
+    T2D_CHECK(report.clean());
+    T2D_CHECK(building->is_sys_building());
+    T2D_CHECK_EQ(building->sys_building().progress(), 0.0f);
+    const Tile* target = layer.build_target(*building);
+    T2D_REQUIRE(target != nullptr);
+    T2D_CHECK_EQ(target->id(), bin);
+    T2D_CHECK(target->has_container());
+    T2D_CHECK_EQ(layer.ticking_count(), 0u);
 
-    sweep.start(plot.get(), 4.0f);
-    T2D_REQUIRE(sweep.size() == 1u);
-    T2D_CHECK_EQ(sweep.progress_of(plot.get()), 0.0f);
-    // The sweep is the build: while it runs the plot is **still going up**, which is what stops it from
-    // running, taking clicks and taking drops (types/tile.h).
-    sweep.start(plot.get(), 4.0f); // placing it twice does not build it twice
-    T2D_CHECK_EQ(sweep.size(), 1u);
+    T2D_CHECK_EQ(layer.tick(1.0f), 0u);
+    T2D_CHECK_EQ(building->sys_building().progress(), 0.25f);
+    T2D_CHECK(building->is_sys_building()); // half way up is still not up
+    T2D_CHECK_EQ(layer.tick(1.0f), 0u);
+    T2D_CHECK_EQ(building->sys_building().progress(), 0.5f);
+    T2D_CHECK_EQ(layer.tick(0.5f), 0u);
+    T2D_CHECK_EQ(building->sys_building().progress(), 0.625f);
+    // A long frame does not overshoot: the sweep ends and the target is on the map in its place.
+    T2D_CHECK_EQ(layer.tick(10.0f), 0u);
+    Tile* finished = layer.plot_at(1, GridPos{1, 1});
+    T2D_REQUIRE(finished != nullptr);
+    T2D_CHECK_FALSE(finished->is_sys_building());
+    T2D_CHECK_EQ(finished->id(), bin);
+    T2D_CHECK_EQ(finished->name(content.registry), std::string("bin"));
+    T2D_CHECK(layer.build_target(*finished) == nullptr);
 
-    sweep.advance(1.0f);
-    T2D_CHECK_EQ(sweep.progress_of(plot.get()), 0.25f);
-    T2D_CHECK(plot->under_construction()); // half way up is still not up
-    sweep.advance(1.0f);
-    T2D_CHECK_EQ(sweep.progress_of(plot.get()), 0.5f);
-    sweep.advance(0.5f);
-    T2D_CHECK_EQ(sweep.progress_of(plot.get()), 0.625f);
-    // A long frame does not overshoot: the last step lands exactly on done, and done is forgotten.
-    sweep.advance(10.0f);
-    T2D_CHECK(sweep.empty());
-    T2D_CHECK_EQ(sweep.progress_of(plot.get()), 1.0f);
-    T2D_CHECK_FALSE(plot->under_construction()); // done: the plot is a finished plot again
-
-    // Leaving the layer forgets the sweeps: those plots are not the ones on screen any more - and a
-    // forgotten sweep finishes its plot, because a plot outlives the build it was on.
-    sweep.start(plot.get(), 4.0f);
-    T2D_CHECK(plot->under_construction());
-    sweep.clear();
-    T2D_CHECK(sweep.empty());
-    T2D_CHECK_FALSE(plot->under_construction());
+    // An entry that says time:0 goes up at once: the layer hands back the target, not a system building.
+    Tile* instant = layer.place_sys_building(content.registry, content.definitions,
+                                             at(ContentKind::Warehouse, "bin", 1, 4, 4), 0.0f, &report);
+    T2D_REQUIRE(instant != nullptr);
+    T2D_CHECK_FALSE(instant->is_sys_building());
+    T2D_CHECK_EQ(instant->id(), bin);
+    T2D_CHECK_EQ(layer.build_target(*instant), nullptr);
 }
 
 T2D_TEST(paying_for_a_build_that_cannot_be_paid_for_leaves_the_stock_alone) {

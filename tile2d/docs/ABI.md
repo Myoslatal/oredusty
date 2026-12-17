@@ -83,6 +83,12 @@
 ## 1.6 dlopen 模组的运行时类型 ABI
 
 版本 2 的 mod API 追加了 register_component / register_tile_type / override_component_interface。
+版本 3 的 mod API 追加了 submit_event_trigger / submit_event_info_trigger：通过 C 触发器函数指针
+（无参数 `void()`，或 `void(const char* info, i32 x, i32 y)`）把一个监听提交到整局游戏的事件表
+（`build.completed` 等命名事件；`docs/GAME_DESIGN.md` §1.58）。触发器只在 `on_load` 里提交，宿主在
+卸载/重载前（`on_unload` 之后、关库之前）或 `on_load` 失败的清理里用 `remove_context` 移除，所以不会
+调用已卸载的代码。跨这条线的仍然只有函数指针和纯数据（事件名、`info` 字符串、两个整数）；`info` 只在
+回调期间有效，模组要保留须自己拷贝；回调没有 `self`。
 它们跨过的是**和代码表不同的边界**：dlopen 模组有自己的编译单元，所以结构体布局、版本、函数表
 头都必须显式校验，不能靠链接器。
 

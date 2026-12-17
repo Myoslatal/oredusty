@@ -16,7 +16,6 @@
 #include <mine/content_list.h>
 #include <mine/content_name.h>
 #include <mine/content_pack.h>
-#include <mine/build_animation.h>
 #include <mine/build_cost.h>
 #include <mine/build_sidebar.h>
 #include <mine/building_unlocks.h>
@@ -518,9 +517,6 @@ private:
     t2d::Vec2 research_pan_{};
     /// Draws it and answers a click on it. Returns true when the click was the sidebar's, so the map does
     /// not also act on it.
-    /// What is going up and how far along it is (mine/build_animation.h): the world view draws the sweep, the
-    /// model says where it is (docs/GAME_DESIGN.md section 1.37).
-    BuildAnimation building_{};
     /// Seconds of world time since the game started: what turns a drill's top (section 1.38).
     t2d::f32 world_seconds_ = 0.0f;
     /// Seconds spent in the world view since the last save: what maybe_autosave() counts towards
@@ -529,6 +525,11 @@ private:
     /// The rectangle a plot covers on the screen, from the camera the map is drawn with.
     [[nodiscard]] t2d::Aabb2 plot_box_on_screen(const types::Tile& plot) const;
     void draw_builds(ore::RenderFrame& frame, const ore::Mat4& view_projection);
+    /// Submits the screen's own build-completed trigger to the whole game's event table
+    /// (RuntimeContext::events, docs/GAME_DESIGN.md sections 1.57 and 1.58). Called once at startup, after
+    /// the first load_content(); triggers are code, not save state, and every world the screen builds or
+    /// loads later is handed the same table (MineWorld::use_events).
+    void install_event_triggers();
     void draw_build_sidebar();
     void draw_sidebar_button(const BuildSidebar::Layout& layout);
     [[nodiscard]] bool sidebar_click(t2d::Vec2 point);

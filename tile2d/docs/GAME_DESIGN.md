@@ -180,6 +180,9 @@
     走一条**从下往上**的扫描线，线以下是**按线截断的贴图**（目标矩形切到线以下、UV 同比例切，不是新渲染特性），线本身
     是强调色亮带。模型在 `mine/build_animation.h`（谁在建造、走了多久、`progress()`、到点移出、离开层 `clear()`），
     所以这条扫描线是**可测的**，不靠看截图；**扫描线用的是地图自己的相机**（`world_camera_.screen_of`），不另算坐标。
+    （注：本条的 `BuildAnimation` 类与 `under_construction` 运行时状态已在 §1.57 被 `sys_building` 中间方块取代；
+    扫描线仍是"线以下画截断的完整预览"，只是现在画的是 `sys_building` 的**目标**预览，进度来自
+    `SysBuildingData.elapsed/seconds`。）
 
 38. **钻头的两张贴图与旋转**（原话）："修改钻头类，钻头应该拥有两个贴图，底座和可以旋转的顶部，绘制时要底座要直接绘制，
     顶部根据定义以每xx秒一圈的速度旋转"。于是：钻头的条目现在可以写 `image:"art/rig_base.png"`（**底座**，与别的
@@ -500,7 +503,37 @@
     字节/版本 3）、纯 deliver 往返（held 0、无窗口，payload 正好 count+4 字段）。
     ⑥ **提交**：commit 由 lead 在验证后统一执行（设计者原话的后半句），实现者不 commit。
 
-以上五十五条是当前唯一的内容性输入。除此之外的一切内容均由设计者后续提供（见 §7）。
+56. **悬停框按地块足迹画**（原话）："做的非常好，现在继续，鼠标悬停在任务方块上显示的方块也应该是2*1的"。于是：
+    ① 世界视图的悬停框不再只框指针所在的一格：先取 `top_plot_at(*world_pointer_)`，**有地块**就用
+    `plot_box_on_screen(*plot)` 画整个 footprint（2×1 任务方块 → 2×1 框；1×1 地板/矿/仓库仍是一格；
+    3×3 之类的大型结构自然是整个 footprint 的框），2.0f 强调色描边；**没有地块的空格**仍画原来的单格框。
+    语义是"指针指着的是**它下面的这个地块**"（与双击选中框、建造扫描线同一套 `plot_box_on_screen`），
+    不是"这一格"。
+    ② **不改**：沙盒 / 试玩（playtest）视图的指针框仍按格画；`select_at`、底部状态栏文字（仍然说指针所在
+    的格子与它上面的地块）、面板逻辑都不变。
+    ③ **证据**：见（四十八）与截图 `task_block_hover_en.png`（lead 用真实输入生成；另外五张任务截图
+    也由 lead 重新生成以体现 2×1 悬停框，文件名不变）：
+    ![悬停框覆盖整个 2×1 任务方块](../games/mine/docs/images/task_block_hover_en.png)
+
+57. **建造的中间方块 sys_building 与完成事件表**（原话）："非常感谢，现在修改一个游戏底层内容，一个方块被放置时先生成一个中间方块sys_building，该方块系统内置，无需内容包定义，大小可变，负责播放建造动画，建造完成后向触发监听建造行为的事件，执行事件表的所有触发器，触发器可由任意物体在游戏中携带对应的无参数/带string+位置参数的函数指针提交，随后把自己变成目标方块。顺便夸奖一下writer,token预算充足，全力去做"。于是：
+    ① **中间方块**：`sys_building` 是**系统内置**的地块类型（`kSysBuildingTileType`，组件表只有 `sys_building` 一个组件：`SysBuildingData{target_kind, target_id, elapsed, seconds}` + `SysBuildingFunctions{progress, finished, advance}`），**无需内容包定义**：没有 `ContentKind` 条目、内容表里没有名字、任何内容包都不能声明它；它在存档里用保留身份（`kSysBuildingKind = Structure`、`kSysBuildingContentId = kMaxContentId - 1`），`PLOT` 写的是它目标的身份（见⑥）。大小**可变**：footprint 取目标内容的宽高（1×1 的钻头/仓库、2×1 的任务方块、3×3 大型结构都是同一种 `sys_building`）。`MineLayer::place_sys_building(registry, definitions, where, seconds, &report)` 在层里**先建好目标**（`make_tile`、钻头周期配置、随机镜像），把目标挂在层旁（`const Tile* build_target(const Tile& sys) const`/非 const 可达），再把一个 `sys_building` 地块放在目标占的格子上；`seconds == 0` 的条目一放下就是目标本身（不经过中间方块）。玩家从建造栏放置方块（app 的建造点击）：`can_place` 与"钱从选中的仓库出"（`can_afford`/`pay_for`）**不变**，通过后调用 `place_sys_building(..., picked->seconds, &report)`，日志在放置时说 `world: building <name> at x,y (<seconds>s)`；失败原因逐条 WARN。
+    ② **建造动画**：层每个 `tick(dt)` 推进每个 `sys_building` 的 `elapsed`（`SysBuildingFunctions::advance`，负数时间夹到 0、不越界），**不计入 `tick()` 的返回值**（它不是"地块跑了一轮"）；`progress = clamp(elapsed / seconds, 0, 1)`，`seconds == 0` 视为已完成。世界视图按 `plot->sys_building().progress()` 画**从下往上**的扫描线，线以下画**目标**的完整预览（`target->get_preview(0)`，截断与 UV 同比例切），盒子用 `plot_box_on_screen(*plot)`——整个 footprint。`sys_building` 没有 click/drag/container/ticker/preview，因此**不取回合、不刷新、不接受点击和拖入，也不能被选中**（`selected_plot`/`select_at` 只认有 container 的地块，自然选不中；`pointer_drag` 的 `has_drag` 也找不到它）；HUD 对 `sys_building` 特判，显示目标内容、footprint、锚点和进度百分比（三语言字符串 `world.cell.building`：`BUILDING drill #1 STONE 1x1 AT 9,4 30%` 一类（种类名用 `content_kind_name`，名字用 `content_name`）；目标缺失时回退普通显示）。
+    ③ **完成事件表**：`include/mine/events.h` 的 `EventTable`——**命名事件**（`kBuildCompletedEvent = "build.completed"`）与**四种触发器函数指针**：`void()`、`void(std::string_view info, GridPos position)`，以及带调用方 context 的 `void(void*)` 与 `void(void*, std::string_view info, GridPos position)`（带 context 的两种是 mod 宿主桥接 C 回调用的，见 §1.58）。`submit(event, fn)` / `submit(event, fn, context)` 提交，`fire(event, info, position)` 先拷贝当时匹配的触发器再按提交顺序**混跑全部形状**（触发器里再 submit 只影响下一次 fire），返回执行了几个；`trigger_count`/`clear`，以及 `remove_context(context)`（只删带该 context 的触发器并返回数量；null context 不删任何东西，没有 context 的 app/游戏触发器永不被它删）。`info` 是目标内容名，`position` 是目标锚点格。事件表是**整局游戏一张**：由 `ContentPipeline` 持有的 `RuntimeContext` 保存（`RuntimeContext::events()`/`event_table()`，跨内容重载存活）；`MineWorld` 默认自有一张（独立测试/工具），游戏里 `open_world` 与 `load_game_file` 在 world 建好/载入后调用 `world_.use_events(content_.runtime()->event_table())`（已有层随 world 一起换表），所以触发器跨新 world、读档和换层都在。**触发器是代码、不存档**：app 的 `log_build_completed` 在 `on_start` 首次 `load_content()` 之后由 `install_event_triggers()` 提交一次，之后不再重新提交；模组的触发器由 mod 宿主在卸载前移除（§1.58）。app 的触发器写 `world: built <name> at x,y`（旧日志从"放置时"挪到了"完成时"；放置时说的是 `world: building ...`）。
+    ④ **变成目标**：扫完时层**先** `fire(kBuildCompletedEvent, target->definition()->name, plot.anchor())`（info = 目标内容名，position = 目标锚点格），**再**把目标换上去：同一 serial、同一批格子（网格每格 ref 从 `sys_building` 改写成目标的 kind/id）、同一 footprint；目标若 ticking 就进 `ticking_`、若带 task 就进 `task_plots_`；`sys_building` 地块销毁；目标在 spawn 时已配置好（钻头周期由矿的硬度 ÷ 钻头能力算出），所以落成后的第一个 tick 从整周期开始，**不补算建造时间**。
+    ⑤ **旧机制移除**：`BuildAnimation` 类（`build_animation.h/.cpp`）、`Building` 运行时组件（`BuildingShared`/`BuildingData`/`BuildingFunctions`、`kBuildingComponent`/`kBuildingInterface`）与 `under_construction()` 运行时状态全部删除；§1.37/§1.40 的扫描线/"建造中什么都不做"由 `sys_building` 承担。内置注册终态：**组件 8 个**（container/click/drag/ticker/preview/drill/task/sys_building），**tile 类型 6 个**（floor/ore/warehouse/drill/task_block/sys_building）；floor `{preview}`、ore `{preview}`、warehouse `{container,click,drag,preview}`、drill `{ticker,preview,drill}`、task_block `{task,container,click,drag,preview}`、sys_building `{sys_building}`；generic structure `{preview}`、machine `{ticker,preview}`；重复注册的错误数 14。
+    ⑥ **存档双向兼容**：`PLOT`/`BUIL` 的**字节布局与旧版完全一致**——`sys_building` 在 `PLOT` 里写成**目标**的 kind/id 和 ticking/drill/container 及其状态，`under_construction` 位写 **true**，layer/anchor/尺寸/mirrored 取 `sys_building`（与目标相同，镜像同时同步到目标）；`BUIL` 按 `PLOT` 下标写它的 `(elapsed, seconds)`，chunk 始终写出。所以**旧构建读新档**看到的就是"正在建造的目标地块 + BUIL 记录"；**新构建读旧档**时先读 `BUIL` 做下标/重复预校验，再逐条重建：有 `BUIL` 记录的地块要求 `under_construction==true`、`seconds>0`、`0<=elapsed<seconds`，用 `place_sys_building(seconds)` 重建 `sys_building` + 目标并恢复 elapsed、镜像和目标的 ticking/drill/container（与目标实际有没有该组件核对）；没有 `BUIL` 的 `under_construction` 地块整档拒绝；不一致（缺记录、记录指向非建造中、重复、越界、时间非法）都拒绝而不是猜。`TASK`/`CMPT` 仍按 `PLOT` 下标写读，**拥有者**解析为 `sys_building` 的目标（读写与读档结算都落在目标）；全档仍是"要么整座矿、要么什么都没有"。`docs/SAVE.md`。
+    ⑦ **测试与 demo**：新 `test_events` 8 用例 / 43 断言；新 `test_sys_building` 9 用例 / 169 断言；`test_game_save` 17/263 → **19/334**（半程 sys_building 往返续跑到完成并触发事件、新档 PLOT/BUIL 逐字段字节检查、旧格式读入成 sys_building 与目标、BUIL 配对拒绝补全）；`test_content_runtime` 12/413 → 12/392（去 building 组件）；`test_world` 21/230、`test_drills` 10/136、`test_warehouses` 7/114 改为 `sys_building` 场景；`test_tasks` 20/235、`test_mine_types` 13/169、`test_mod_runtime` 3/61 去旧状态；全量 **48/48**（debug 与 release）。新 demo 包 `games/mine/tests/data/build_demo/`（一层 16x9 `build_showcase`：泥地、层 2 的 (5,4) 石仓库装 10 石、层 1 的 (9,4) 石矿）演示"双击选仓库 → B → extraction 石头钻头 → 点矿放置 → 中途进度 → 完成日志 → 钻头落成"：无头冒烟退出 0，日志 `content: ... 2 story layer(s), 0 error(s)`、`world: layer 1 is 16x9 with 3 tile layer(s): 146 plot(s), 0 ticking, 66 mirrored, 146 cell(s)`。
+    ⑧ **截图证据**（lead 用真实输入生成，文件名固定）：![sys_building 建造中](../games/mine/docs/images/sys_building_progress_en.png) 与 ![sys_building 完成后的目标](../games/mine/docs/images/sys_building_done_en.png)。
+
+58. **事件表的 C 接口（native mod 提交触发器）**（原话）："非常棒，加上c接口，顺便夸奖writer"。于是：
+    ① **整局一张表**：`RuntimeContext` 持有 `std::shared_ptr<EventTable>`（`events()` 两重载 + `event_table()`）；`ContentPipeline` 的 `runtime_` 跨内容重载存活，所以新 world、读档、F5 重载之后还是同一张表。`MineWorld` 新增 `use_events(std::shared_ptr<EventTable>)`（null → 给自己一张新的；已有层立即 `layer_->use_events(events_)`），默认仍自建一张（独立测试/工具）；app 的 `open_world` 在 `world_ = MineWorld(...)` 之后、`load_game_file` 在 `world_ = std::move(*loaded->world)` 之后各调 `world_.use_events(content_.runtime()->event_table())`；app 的日志触发器在 `on_start` 首次 `load_content()` 之后由 `install_event_triggers()` 提交一次，不再随新世界/读档重新提交。
+    ② **EventTable 扩展**：四种形状按提交顺序**混合**执行——`void()`、`void(std::string_view info, GridPos)`、带 context 的 `void(void*)` 与 `void(void*, std::string_view info, GridPos)`；context 原样交回，`remove_context(context)` 只删带该 context 的触发器并返回数量（保持其余顺序；null context 不删任何东西；没有 context 的 app/游戏触发器永不被它删）。`fire` 仍先拷贝匹配项；空函数指针四种形状都忽略；`trigger_count` 统计全部形状。
+    ③ **mod API 版本 3**：`kModApiVersion = 3`（版本 2 的模组建在 `abi_version` 被明确拒绝，manifest/夹具改 api:3）。`MineModApi` 末尾追加 `int (*submit_event_trigger)(void* self, const char* event, MineEventTriggerFn trigger)` 与 `int (*submit_event_info_trigger)(void* self, const char* event, MineEventInfoTriggerFn trigger)`；`MineEventTriggerFn = void (*)()`、`MineEventInfoTriggerFn = void (*)(const char* info, i32 x, i32 y)`、`kModBuildCompletedEvent = "build.completed"`（与 `kBuildCompletedEvent` 同文本）；`info` = 目标内容名，`x`/`y` = 目标锚点格；info 字符串只在回调期间有效（模组要保留得自己拷）。只能在 `on_load()` 里提交（`loaded_slot` 检查并记错误）；空事件名、null 回调、没有 runtime context 都返回非 0 并记录；成功返回 0。示例：`api->submit_event_trigger(self, mine::kModBuildCompletedEvent, &on_built)`。
+    ④ **宿主桥接与生命周期**：`ModHost::Slot` 持有 `std::vector<std::unique_ptr<EventTrigger>>`（`EventTrigger{plain, informed}`），事件表里提交的是 `ModHost::event_trigger_plain` / `event_trigger_informed` 两个**静态适配器** + record 指针作 context（地址稳定）；informed 适配器把 `string_view` 先拷成以 0 结尾的 `std::string` 再调 `informed(text.c_str(), x, y)`。`unload()`（重载/关机）在每个 slot 的 `on_unload` 之后、`module.reset()` 之前 `remove_context` 掉该 slot 的全部触发器并释放记录；`load_native()` 里 `on_load` 返回非 0 的失败分支在 `restore_slot_overrides` 之后、关库之前同样清理——**不会调用已卸载/被拒模组的代码**。`self` 仍是 `on_load`/`on_unload` 期间的临时上下文，C 回调**不给 self**（严格保持无参数 / string+位置两种形状），模组用自己共享库的静态状态。
+    ⑤ **测试**：`test_events` 8/43 → **14/87**（六种 context 行为）；`test_mod_runtime` 3/61 → **6/110**（两形状提交与参数、重载后重新提交、`unload` 后 `trigger_count==0`/`fire==0`、world/层共享表完成 `mod_marker` 的 `sys_building` 触发 C 回调、`EXAMPLE_RUNTIME_SUBMIT_FAIL` 返回 34 时宿主清掉已提交触发器且 `native_count==0`）；`test_mod_package` 9/104（"needs api:3"）；`test_sys_building` 9/169 → 10/187（`use_events` 换表）；全量 **48/48**（debug 与 release）。
+    ⑥ **限制**：触发器不存档；C 回调没有 self（不能用宿主 API 提交/查询，只能靠模组自己的静态状态）；info 字符串只在回调期间有效；C 接口只提供"提交监听"，不提供从模组 fire/remove；不调用 `use_events` 的独立 `MineWorld`（测试/工具）仍用自己的一张表；旧 api:2 模组要重新编译（`abi_version` 拒绝）。
+
+以上五十八条是当前唯一的内容性输入。除此之外的一切内容均由设计者后续提供（见 §7）。
 
 ---
 
@@ -2237,6 +2270,156 @@ world: built stone at 2,5                    ← 第二台钻头，用拖进来�
   §1.54 ④、M2(45)、M2(46) 的“不写档”说法改为指向 §1.55。
 * **没做（明确留白）**：窗口历史仍只保留最近 32 条（满时并入最新一条不丢量）；不存层时钟（不需要）；
   其它 chunk 的格式/版本不动。
+
+### M2 交付状态（四十八）：悬停框按地块足迹显示——2×1 任务方块整个框住（已落地，含无头输入冒烟）
+
+设计者原话见 §1.56。
+
+* **改动**：`src/app.cpp` 的 `draw_world_overlay` 里，悬停框从"按 `world_pointer_` 的格子画 1×1"改为：
+  `world_.layer().top_plot_at(*world_pointer_)` 有地块 → `batch_->draw_rect_outline(plot_box_on_screen(*plot),
+  2.0f, kPalette.accent)`（整个 footprint，与选中框/建造扫描线同一个 helper）；空格仍画原来的单格框。
+  注释同步改为"指针标记的是它下面的整个地块（没有地块时才是格子）"，引用 §1.56。
+* **不变**：1×1 内容仍是一格框；`select_at`、底部 HUD 文字（仍按指针所在格说 "CELL x,y …"）、面板逻辑、
+  沙盒/试玩视图的按格指针框均未动。`draw_world_overlay` 之外的代码没有改。
+* **验证（本机实跑）**：debug 构建 exit 0，`build/mine/debug` ctest **46/46**；release 构建 exit 0，
+  `build/mine/release` ctest **46/46**（本任务不新增单测：悬停框是纯绘制路径，没有可断言的 CPU 状态；
+  `test_render_offscreen` 等既有测试不变）。无头 + 输入服务器冒烟：`--headless --frames 100000 --size
+  1280x720 --content games/mine/tests/data/task_demo --world story --world-view 1 --mine-layer 1
+  --input-server 7792`，依次发 `mouse move 640 360`、`shot /tmp/hover_smoke.png`、`quit` 均回 `ok`，
+  退出干净、截图生成；图里悬停框正好框住 (7,4)-(8,4) 的 2×1 任务方块，HUD 仍是 `CELL 8,4 structure #1
+  TASK BLOCK 2x1 AT 7,4`（指针落在第二格，框覆盖两格）。**最终截图由 lead 用真实输入重新生成**：
+  `task_block_hover_en.png`（真实游戏里悬停在任务方块上的 2×1 框）与其余五张任务截图（文件名不变，
+  因悬停框/面板变化而重生成）。
+* **截图证据**（真实游戏第一个故事层，指针停在 (52,50) 的任务方块上、未点击：悬停框覆盖 (52,50)-(53,50)
+  两格，HUD 仍是 `CELL 52,50 structure #1 TASK BLOCK 2x1 AT 52,50`）：
+  ![悬停框覆盖整个 2×1 任务方块](../games/mine/docs/images/task_block_hover_en.png)
+* **没做（明确留白）**：不改按格指针框的沙盒/试玩视图；不做地块悬停时的名称浮层（HUD 已列出指针所在格
+  与地块名）。
+
+### M2 交付状态（四十九）：sys_building 中间方块、完成事件表、旧建造机制移除与存档双向兼容（已落地，含单测与无头冒烟）
+
+设计者原话见 §1.57。
+
+* **新机制（任务 L/M/N/O 的落地）**：`sys_building` 是系统内置的第 6 个 tile 类型（组件表只有 `sys_building`，
+  `kSysBuildingKind` 保留 Structure、`kSysBuildingContentId = kMaxContentId - 1`，没有内容包定义、没有 `ContentKind`
+  条目）。`MineLayer::place_sys_building(registry, definitions, where, seconds, report)` 在层里先建好目标（`make_tile`、
+  钻头周期、随机镜像）并挂在 `build_targets_`，再把 `sys_building` 放在目标的格子上；`seconds` 必须有限且 ≥ 0
+  （负数/非有限拒绝），`0` 秒立即完成（直接返回目标）。`build_target(const Tile&)` 取目标；
+  `sys_building()` 返回 `SysBuilding`（`elapsed/seconds/progress/finished/advance/set_elapsed`）。
+* **动画与完成**：`MineLayer::tick(dt)` 在任务地块之后推进每个 `sys_building`（副本遍历，`advance(max(0,dt))`，
+  不计入返回值）；完成时先 `events_->fire(kBuildCompletedEvent, target->definition()->name, plot.anchor())`，再
+  `finish_sys_building`：目标以同一 serial、同一批格子（网格 ref 改写为目标 kind/id）、同一 footprint 换上去，
+  ticking/task 列表就位（目标在 spawn 时已配置，落成后首 tick 从整周期开始），`sys_building` 销毁。
+  `build_target`、ticking/task 计数、镜像数在换牌时保持一致（`test_sys_building` 9/169 覆盖）。
+* **事件表**：新 `include/mine/events.h` + `src/events.cpp`（进 `mine_core` 与 code table 源列表）：
+  `kBuildCompletedEvent = "build.completed"`；`EventTable::submit` 接受 `void()` 与 `void(std::string_view info,
+  GridPos position)` 两种触发器；`fire` 先拷贝匹配项再按提交顺序执行（触发器里再 submit 只影响下一次），返回执行数；
+  `trigger_count`/`clear`；空函数指针忽略。事件表是**整局游戏一张**：`ContentPipeline` 的 `RuntimeContext` 持有
+  `shared_ptr<EventTable>`（`events()`/`event_table()`，跨 F5 重载存活；Task P 落地）；`MineWorld`/`MineLayer` 默认
+  各有一张（独立测试用），游戏里 `open_world` 与 `load_game_file` 后调用
+  `world_.use_events(content_.runtime()->event_table())`（已有层一起换表）；app 的 `log_build_completed`
+  （`world: built {} at {},{}`）在 `on_start` 首次 `load_content()` 后由 `install_event_triggers()` 提交一次，
+  触发器**不存档**。`test_events` 8/43（Task P/Q 增补后 **14/87**，带 context 形状、`remove_context` 与 mod C 接口见（五十））。
+* **玩家流程与绘制**：建造点击改走 `place_sys_building`（`can_place`/`can_afford`/`pay_for` 不变），日志放置时
+  `world: building <name> at x,y (<seconds>s)`、完成时由触发器写 `world: built ...`；`MineApp::building_`、
+  `on_update` 的 `building_.advance` 与各 `building_.clear()` 删除。`draw_world_layer` 跳过 `is_sys_building()`；
+  `draw_builds` 遍历层里的 `sys_building` 画扫描线（目标 `get_preview(0)` 截断、`plot_box_on_screen(*plot)`、
+  `progress()`）；overlay 扫描线同样按 `sys_building`；HUD 特判显示目标内容/footprint/锚点/百分比
+  （`world.cell.building`，en/zh-Hans/zh-Hant 在 `assets/text/ui.ecfg`）。`selected_plot`/`select_at`/`pointer_drag`
+  的 `under_construction` 判断删除——`sys_building` 没有 container/drag，自然选不中、收不到拖入。
+* **旧机制移除**：删 `include/mine/build_animation.h`、`src/build_animation.cpp`；删 `BuildingShared/BuildingData/
+  BuildingFunctions`、`building_under_construction/building_set_under_construction/kBuildingFunctions`、
+  `kBuildingComponent/kBuildingInterface`、`Tile::building_functions/under_construction/set_under_construction` 及
+  `on_click/refresh/advance` 里的判断、`RuntimeTileDefinition::building` 与 `shared_for`/`builtin_shared` 的 building 项、
+  `GameSaveData.builds` 与 `make_game_save` 的 `builds` 参数。内置注册终态：组件 **8**（container/click/drag/ticker/
+  preview/drill/task/sys_building）、tile 类型 **6**（floor/ore/warehouse/drill/task_block/sys_building）
+  （generic structure `{preview}`、machine `{ticker,preview}`），重复注册错误 14（`test_content_runtime` 12/392）。
+* **存档**：`PLOT`/`BUIL` 字节布局不变——`sys_building` 写目标的 kind/id 与 ticking/drill/container 状态、
+  `under_construction=true`、anchor/尺寸/mirrored 取 sys 地块；`BUIL` 写 `(plot index, elapsed, seconds)`。读档：先读
+  `BUIL` 预校验下标/重复，再逐条重建（有 BUIL → 要求 under_construction、`0<=elapsed<seconds`、seconds>0，
+  `place_sys_building(seconds)` + `set_elapsed` + 镜像同步 + 按保存值核对并恢复目标的 ticking/drill/container；
+  没有 BUIL 的 under_construction 地块拒绝；普通地块照旧 `place`）。`TASK`/`CMPT` 按 PLOT 下标写读，拥有者解析到
+  `sys_building` 的目标（读写/结算都在目标）；读档后的结算循环对每个地块的拥有者跑一次（目标也在内）。`docs/SAVE.md`。
+* **测试**：`test_events` 8/43、`test_sys_building` 9/169 新增；`test_game_save` 17/263 → **19/334**（新增
+  `a_build_in_progress_resumes_after_a_load_and_completes_with_its_event`、
+  `a_building_is_saved_exactly_as_the_old_format_wrote_it`；`a_save_whose_build_records_disagree_with_its_plots_is_refused`
+  补全 elapsed==seconds、elapsed>seconds、elapsed<0、seconds==0 的拒绝；`a_save_whose_plots_no_longer_fit_is_refused`
+  编辑 PLOT 时把 BUIL 清成 0）；`test_content_runtime` 12/413 → 12/392（去 building，单测改为
+  `sys_building_times_the_sweep_and_says_when_it_is_done`）；`test_world` 21/230（sweep 测试改写为层内 sys_building）、
+  `test_drills` 10/136（建造中的钻头不 tick、落成后整周期）、`test_warehouses` 7/114（点击/拖入阻挡改为 sys 仓库场景）、
+  `test_tasks` 20/235、`test_mine_types` 13/169（去旧状态）、`test_mod_runtime` 3/61。debug 构建 exit 0，
+  `build/mine/debug` ctest **48/48**；release 构建 exit 0，`build/mine/release` ctest **48/48**（本机实跑）。
+* **demo 与冒烟**：新 `games/mine/tests/data/build_demo/`（`pack.ecfg` + `layers.ecfg`，不进本体内容）：一层 16x9
+  `build_showcase`（index 1）：泥地、(5,4) 层 2 石仓库装 10 石、(9,4) 层 1 石矿；`--content games/mine/tests/data/build_demo
+  --world story --world-view 1 --mine-layer 1` 无头冒烟退出 0，日志 `content: ... 2 story layer(s), 0 error(s)`、
+  `world: layer 1 is 16x9 with 3 tile layer(s): 146 plot(s), 0 ticking, 66 mirrored, 146 cell(s)`（144 地板 + 仓库 + 矿）。
+  用法：双击 (5,4) 选仓库 → B → extraction 石头钻头 → 点 (9,4) 矿石格（造价 10 石正好由仓库付、建造 5 秒）→
+  中途截 `sys_building` 进度、完成日志后截钻头。
+* **无法避免的限制（明确留白）**：
+  - 事件表触发器**不入档**：app 的 `log_build_completed` 在启动时提交一次（整局一张表，跨新 world/读档/换层都在），
+    模组的触发器在 `on_load` 提交、由 mod 宿主在卸载前 / `on_load` 失败时移除；触发器是代码，不是存档数据（见（五十））。
+  - `sys_building` 不走进内容表：`CONT` 里不会出现它，`PLOT` 写的是目标身份；它完全由 `BUIL` 配对派生，
+    所以单独把 `under_construction` 位改掉或删掉 BUIL 的存档会被整档拒绝，而不是"降级成普通地块"。
+  - 半建目标的 `TASK`/`CMPT` 写到目标上（PLOT 下标仍指 `sys_building`）；目标上的自定义组件在读档的 CMPT 阶段恢复，
+    构建时的初始状态（spawn 默认值）不会先跑一次 read 之外的回调。
+  - `sys_building` 的绘制是"线以下目标预览"的截断，不新增渲染特性；主体没有自己的贴图（没有内容定义，也就没有图片）。
+  - 旧构建当然不认识 `build.completed` 事件（它只认识自己的 BuildAnimation）；兼容性只在存档字节层面成立。
+  - demo 层只用于截图/冒烟，不是本体内容；HUD 的 `world.cell.building` 只加在 `assets/text/ui.ecfg` 的三语言表里。
+* **截图证据**（lead 用真实输入生成，文件名固定）：
+  ![sys_building 建造中](../games/mine/docs/images/sys_building_progress_en.png) 与
+  ![sys_building 完成后的目标](../games/mine/docs/images/sys_building_done_en.png)。
+### M2 交付状态（五十）：事件表的 C 接口（mod API v3）、整局一张表与触发器生命周期（已落地，含单测）
+
+设计者原话见 §1.58。
+
+* **EventTable**（`include/mine/events.h`、`src/events.cpp`）：新增 `ContextVoidTrigger`/`ContextInfoTrigger` 与
+  `submit(event, trigger, context)` 两个重载；`fire` 四种形状按提交顺序混跑（context 原样交回）；`remove_context(void*)`
+  只删带 context 且匹配的条目、保持其余顺序、返回删除数（null context 与无 context 触发器不动）；空函数指针四种形状
+  都忽略；`trigger_count` 计入全部形状；`fire` 仍先拷贝匹配项。`test_events` 8/43 → **14/87**（新增：四种形状混合顺序
+  与参数、只删自己的且保序/可重新提交、null context 不删任何东西、context 触发器里 submit 下次才跑、context 空指针
+  忽略、clear 也清 context 触发器）。
+* **整局一张表**（`include/mine/runtime/runtime_context.h`、`include/mine/world.h`、`src/world.cpp`、`include/mine/app.h`、
+  `src/app.cpp`）：`RuntimeContext` 持有 `std::shared_ptr<EventTable>`（`events()` 两重载 + `event_table()`），随
+  `ContentPipeline::runtime_` 跨 F5 重载存活；`MineWorld::use_events(shared_ptr<EventTable>)`（null 给新表、已有层立即
+  `layer_->use_events`），默认仍自建一张；app 的 `install_event_triggers()` 改为提交到 `content_.runtime()->events()`
+  并在 `on_start` 首次 `load_content()` 后调用一次（app.cpp:311）；`open_world`（app.cpp:1337）与 `load_game_file`
+  （app.cpp:1475）改为 `world_.use_events(content_.runtime()->event_table())`，不再重新提交。`test_sys_building`
+  9/169 → **10/187**（换表后旧表触发器不再被调、新表被调、触发里 submit 语义不变、旧表计数不受影响、null 表自建且与层
+  共享）。
+* **mod API v3**（`include/mine/mod_api.h`）：`kModApiVersion = 3`（:33）；新增 `MineEventTriggerFn = void (*)()`、
+  `MineEventInfoTriggerFn = void (*)(const char* info, i32 x, i32 y)`、`kModBuildCompletedEvent = "build.completed"`
+  （:40-44）；`MineModApi` 末尾追加 `submit_event_trigger`（:90）与 `submit_event_info_trigger`（:92）；`using t2d::i32`；
+  版本 2 的模组被 `abi_version` 明确拒绝。
+* **ModHost**（`include/mine/mod_package.h`、`src/mod_package.cpp`）：`Slot::event_triggers` 持
+  `std::vector<std::unique_ptr<EventTrigger>>`（record 地址稳定，即事件表 context）；`api_submit_event_trigger` /
+  `api_submit_event_info_trigger` 用 `loaded_slot`（只在 `on_load` 内，记 "only allowed from on_load()"）、校验 runtime
+  context / 空事件名 / null 回调，record 先 make_unique 再以 raw 指针作 context 提交；`event_trigger_plain` /
+  `event_trigger_informed` 静态适配器（informed 把 `string_view` 先拷成以 0 结尾的 `std::string` 再调 C 回调，x/y 转 i32）；
+  `remove_slot_event_triggers` 在 `unload()` 里每个 slot 的 `on_unload` 之后、`module.reset()` 之前调用（mod_package.cpp:582），
+  也在 `load_native()` 的 `on_load` 返回非 0 失败分支里、`restore_slot_overrides` 之后关库之前调用（mod_package.cpp:643）；
+  `ModContext` 语义不变（仍只在 `on_load`/`on_unload` 期间有效），C 回调不带 self。
+* **夹具与测试**（`tests/mods/example_runtime/native.cpp`、`tests/mods/example_runtime/mod.ecfg`、
+  `tests/mods/example_native/mod.ecfg`、`tests/CMakeLists.txt`、`tests/test_mod_runtime.cpp`、`tests/test_mod_package.cpp`）：
+  `MarkerShared` 扩展为 `{bump, plain_calls, info_calls, info_length, info_sum, last_x, last_y}`（bump 仍是 word 0 = 31/47，
+  旧断言不变）；正常 `on_load` 末尾提交两个触发器（失败 return 30/31，native.cpp:235-236）；新增
+  `EXAMPLE_RUNTIME_SUBMIT_FAIL` 变体（提交两个后 return 34，native.cpp:194-199）；CMake 加 `submit_fail` 变体与
+  `T2D_TEST_RUNTIME_SUBMIT_FAIL`；`test_mod_runtime` 的临时 manifest 与两个夹具 `mod.ecfg` 改 `api:3`；
+  `test_mod_package` 的 "needs api:2" → "needs api:3"（9/104；其它 api:1 manifest 与模块 ABI 校验语义不变）。
+* **test_mod_runtime 新测试**（`tests/test_mod_runtime.cpp`）：① `a_mod_submits_both_trigger_shapes_to_the_games_event_table`
+  （:379）：api 指针非空、加载 `example_runtime` 后 `trigger_count(kBuildCompletedEvent)==2`，`fire(kBuildCompletedEvent,
+  "stone", {3,4})` 返回 2 并核对 shared 的 plain_calls/info_calls/info_length=5/info_sum/last_x=3/last_y=4，再 fire 计数 +1；
+  `host.unload()` 后 `trigger_count==0` 且 `fire==0`（不调用已卸载代码）；重载后重新提交（trigger_count==2、新 shared
+  0→1、参数正确）；② `a_mod_trigger_hears_a_system_building_finish_through_the_games_table`（:453）：
+  `world.use_events(context->event_table())`、`enter` 后层共享、`place_sys_building` 一个 `mod_marker`（1 秒）、tick 完成后
+  `finished` 是 `mod_marker` 且事件走 mod 的 C 回调（info="mod_marker" 长度 10 + 字节和、位置 (3,4)），再手动 fire 计数 +1；
+  ③ `a_module_that_refuses_after_submitting_triggers_leaves_none_behind`（:510）：`EXAMPLE_RUNTIME_SUBMIT_FAIL` 变体 →
+  errors 含 `on_load() returned 34`、`native_count()==0`、`trigger_count==0`、`fire==0`。`test_mod_runtime` 3/61 → **6/110**。
+* **验证（本机实跑）**：debug 构建 exit 0，`build/mine/debug` ctest **48/48**；release 构建 exit 0，
+  `build/mine/release` ctest **48/48**。
+* **限制**：触发器不存档；C 回调没有 self（不能用宿主 API，只能靠模组自己的静态状态）；`info` 字符串只在回调期间有效
+  （模组要保留须自己拷贝）；C 接口只提供"提交监听"，没有从模组 fire / remove 的入口；不调用 `use_events` 的独立
+  `MineWorld`（测试/工具）仍用自己的一张表；旧 api:2 模组需要重新编译（`abi_version` 拒绝）；宿主按记录的指针
+  `remove_context`，保证在库关闭前完成。
 
 ### M1 验收标准（已满足）
 

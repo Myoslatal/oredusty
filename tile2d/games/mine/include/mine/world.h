@@ -29,6 +29,7 @@
 
 #include <mine/content_grid.h>
 #include <mine/content_loader.h>
+#include <mine/events.h>
 #include <mine/quadtree.h>
 #include <mine/registry.h>
 #include <mine/types/content_stack.h>
@@ -222,6 +223,35 @@ public:
     void build(const LayerSpec& spec, const ContentRegistry& registry, const ContentDefinitions& definitions,
                LayerBuildReport* report);
 
+    /// Places the content \p where as a **system building that is being built** for \p seconds: the
+    /// intermediate built-in plot a placement exists as while its sweep plays. The target plot is built
+    /// now - same checks, same footprint, same dice, a drill configured - and kept beside the layer; the
+    /// glyph standing on the cells is the system building until the sweep finishes. On the tick that
+    /// finishes it, kBuildCompletedEvent fires with the target's name and anchor while the system
+    /// building is still on the cells, and only then is the target put in its place (same serial, same
+    /// cells) - see docs/GAME_DESIGN.md section 1.57. A build time that is not a finite, non-negative
+    /// number of seconds is refused; zero seconds means the build completes immediately, and the plot
+    /// handed back is then the target itself.
+    [[nodiscard]] types::Tile* place_sys_building(const ContentRegistry& registry,
+                                                  const ContentDefinitions& definitions,
+                                                  const PlacedContent& where, f32 seconds,
+                                                  LayerBuildReport* report = nullptr);
+
+    /// The plot the system building \p plot will become, or nullptr when \p plot is not a system
+    /// building. A save names the target through the system building's PLOT record; a build's own
+    /// callers use this to read what is being built without waiting for the sweep.
+    [[nodiscard]] const types::Tile* build_target(const types::Tile& plot) const;
+    [[nodiscard]] types::Tile* build_target(const types::Tile& plot);
+
+    // --- events -----------------------------------------------------------------------------------
+    /// The layer's event table: what kBuildCompletedEvent fires on, and where a trigger is submitted.
+    /// A layer a mine built shares the mine's table (MineWorld::events()); a layer built on its own has
+    /// its own (docs/GAME_DESIGN.md section 1.57).
+    [[nodiscard]] EventTable& events() { return *events_; }
+    [[nodiscard]] const EventTable& events() const { return *events_; }
+    /// Makes this layer fire on \p events instead of its own table. \p events null keeps the layer's own.
+    void use_events(std::shared_ptr<EventTable> events);
+
     // --- the two passes ---------------------------------------------------------------------------
     /// Walks every plot and brings the dirty ones up to date; returns how many actually ran. A plot
     /// nobody touched costs one branch (types/tile.h).
@@ -378,6 +408,13 @@ private:
     /// Frees the storage of what was destroyed during a pass, once nothing can be walking it.
     void sweep_destroyed();
 
+    /// Fires kBuildCompletedEvent for \p plot: the target's content name and the build's anchor cell.
+    /// The system building is still on the cells while the triggers run (finish_sys_building follows).
+    void fire_build_completed(types::Tile& plot);
+    /// Turns the system building \p plot into the target it was building, in place: same serial, same
+    /// cells, same chunk index. The target joins the tick and task lists it belongs in.
+    void finish_sys_building(types::Tile* plot);
+
     /// The bookkeeping an entity cannot do for itself: which layer it is in, which serial it has, and
     /// whether it is still alive (types/entity.h).
     friend class types::Entity;
@@ -399,6 +436,18 @@ private:
     /// gives them the frame's time without counting them in what it returns (docs/GAME_DESIGN.md
     /// section 1.54).
     std::vector<types::Tile*> task_plots_;
+    /// A build in progress: the plot that will replace its system building, and the serial that plot
+    /// will take (the system building's own - same place in the layer, same chunk index).
+    struct PendingBuild {
+        usize serial = 0;
+        std::unique_ptr<types::Tile> target;
+    };
+    /// The system buildings standing in the layer, in the order they were placed: the tick pass gives
+    /// them the frame's time. The target of each one waits in build_targets_ until the sweep finishes.
+    std::vector<types::Tile*> sys_buildings_;
+    std::unordered_map<const types::Tile*, PendingBuild> build_targets_;
+    /// The event table this layer fires kBuildCompletedEvent on. Its own until a mine shares its table.
+    std::shared_ptr<EventTable> events_ = std::make_shared<EventTable>();
     usize mirrored_ = 0;
     /// Seconds the tick pass has been handed since the layer was built (clock_seconds). A measurement,
     /// not a pass count: a layer whose plots do not run still sees time pass for task windows.
@@ -454,6 +503,20 @@ public:
     /// The same layer, for the one screen that **acts** on it: the world view moves a drop the pointer
     /// dragged (pointer_drag.h). Everything that only reads the mine keeps taking the const one.
     [[nodiscard]] MineLayer& layer() { return *layer_; }
+    /// The mine's event table: one table for the mine, shared by the layer it is playing, so a trigger
+    /// submitted before entering a layer (or from a mod, or by the screen) hears what a build in the
+    /// layer finishes. A layer installed or entered is handed this table, and the mine holds it by
+    /// shared pointer so moving the mine does not move the table. In the game this is the **whole
+    /// game's** table, handed in from RuntimeContext::event_table() right after the world is built
+    /// (use_events): triggers then survive a new world, a load and a content reload. A world built on
+    /// its own (a test, a tool) makes its own table (docs/GAME_DESIGN.md sections 1.57 and 1.58).
+    [[nodiscard]] EventTable& events() { return *events_; }
+    [[nodiscard]] const EventTable& events() const { return *events_; }
+    /// Makes this mine - and the layer it is playing right now, if any - fire on \p events instead of
+    /// the table it has. \p events null gives the mine a fresh table of its own. The screen hands in
+    /// the whole game's table once after building or loading the world (docs/GAME_DESIGN.md sections
+    /// 1.57 and 1.58).
+    void use_events(std::shared_ptr<EventTable> events);
     [[nodiscard]] i32 layer_index() const { return layer_ != nullptr ? layer_->index() : 0; }
     /// What building the layer in force did, including everything the generator asked for that was
     /// refused.
@@ -474,6 +537,10 @@ private:
     /// one, which is what makes "a mine of a hundred layers costs one layer" true.
     std::unique_ptr<MineLayer> layer_;
     LayerBuildReport build_report_{};
+    /// The mine's event table; the layer being played fires on this one (MineLayer::use_events). The
+    /// game swaps in the whole game's table (RuntimeContext::event_table) with use_events; a world on
+    /// its own keeps this one.
+    std::shared_ptr<EventTable> events_ = std::make_shared<EventTable>();
 };
 
 } // namespace mine

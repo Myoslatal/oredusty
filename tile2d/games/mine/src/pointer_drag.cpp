@@ -8,12 +8,13 @@ namespace {
 
 /// The thing at \p cell that takes dragged drops, the topmost tile layer first: what a drop let go
 /// there lands on. Topmost because that is the one a viewer sees - a plot on a higher tile layer is drawn
-/// over the ones below it. A plot that is still going up takes no drop: the pointer looks further down
-/// the tile layers, and lets the drop go on the ground when there is nothing under it.
+/// over the ones below it. A plot that is still going up takes no drop because it is the system building
+/// then, which has no drag half at all (docs/GAME_DESIGN.md section 1.57): the pointer looks further
+/// down the tile layers, and lets the drop go on the ground when there is nothing under it.
 [[nodiscard]] types::Tile* drag_target_at(MineLayer& layer, GridPos cell) {
     for (i32 tile_layer = layer.layer_count() - 1; tile_layer >= 0; --tile_layer) {
         types::Tile* plot = layer.plot_at(tile_layer, cell);
-        if (plot != nullptr && plot->has_drag() && !plot->under_construction()) return plot;
+        if (plot != nullptr && plot->has_drag()) return plot;
     }
     return nullptr;
 }

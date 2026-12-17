@@ -85,7 +85,7 @@ configure_file("${CMAKE_CURRENT_SOURCE_DIR}/mods/example_runtime/content/marker.
 
 # Deliberately wrong registrations, for the API's own checks. Each still exports the same module id; the
 # test writes a manifest that points at one of them.
-foreach(runtime_variant bad_abi duplicate missing_previous bad_version)
+foreach(runtime_variant bad_abi duplicate missing_previous bad_version submit_fail)
     string(TOUPPER "${runtime_variant}" runtime_variant_upper)
     add_library(example_runtime_${runtime_variant} MODULE mods/example_runtime/native.cpp)
     t2d_apply_settings(example_runtime_${runtime_variant})
@@ -104,9 +104,11 @@ target_compile_definitions(test_mod_runtime PRIVATE
     T2D_TEST_RUNTIME_BAD_ABI="$<TARGET_FILE:example_runtime_bad_abi>"
     T2D_TEST_RUNTIME_DUPLICATE="$<TARGET_FILE:example_runtime_duplicate>"
     T2D_TEST_RUNTIME_MISSING_PREVIOUS="$<TARGET_FILE:example_runtime_missing_previous>"
-    T2D_TEST_RUNTIME_BAD_VERSION="$<TARGET_FILE:example_runtime_bad_version>")
+    T2D_TEST_RUNTIME_BAD_VERSION="$<TARGET_FILE:example_runtime_bad_version>"
+    T2D_TEST_RUNTIME_SUBMIT_FAIL="$<TARGET_FILE:example_runtime_submit_fail>")
 add_dependencies(test_mod_runtime example_runtime example_runtime_bad_abi
-    example_runtime_duplicate example_runtime_missing_previous example_runtime_bad_version)
+    example_runtime_duplicate example_runtime_missing_previous example_runtime_bad_version
+    example_runtime_submit_fail)
 
 t2d_add_test(test_mod_package test_mod_package.cpp)
 target_link_libraries(test_mod_package PRIVATE mine_core)
@@ -161,6 +163,12 @@ target_link_libraries(test_drills PRIVATE mine_core)
 t2d_add_test(test_tasks test_tasks.cpp)
 target_link_libraries(test_tasks PRIVATE mine_core)
 
+# The system building a placement exists as while it is built: its footprint, the sweep that ends in
+# its target, the completed event that fires first, and the event table a world shares with its layer
+# (docs/GAME_DESIGN.md section 1.57).
+t2d_add_test(test_sys_building test_sys_building.cpp)
+target_link_libraries(test_sys_building PRIVATE mine_core)
+
 # Warehouses: the scene plot that holds things - its container, the draginto that fills it, the click
 # that shows it, and the drag that puts a drop in.
 t2d_add_test(test_warehouses test_warehouses.cpp)
@@ -195,6 +203,11 @@ target_link_libraries(test_save_library PRIVATE mine_core)
 # The save list: a row per slot, the recent automatic save under an open one, and the selection.
 t2d_add_test(test_save_list test_save_list.cpp)
 target_link_libraries(test_save_list PRIVATE mine_core)
+
+# The event table: named events, plain and informed triggers, submission order and re-submission
+# during a fire (docs/GAME_DESIGN.md section 1.57).
+t2d_add_test(test_events test_events.cpp)
+target_link_libraries(test_events PRIVATE mine_core)
 
 # Two presses on one cell are one gesture: the double click a selection is made of.
 t2d_add_test(test_double_click test_double_click.cpp)

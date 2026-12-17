@@ -1,0 +1,12 @@
+# 截图/冒烟用内容包：系统内置的建造中间方块 sys_building 与完成事件（docs/GAME_DESIGN.md §1.57）。
+#
+# 它只给故事**加一层** build_showcase（排在游戏本体 layer:: entrance:: 之后 → 第 2 层，index 1），内容全部点
+# 本体已有的：地板 dirt、warehouse:: stone、ore:: stone、drill:: stone。加层是内容包能做的事（docs/MODS.md），
+# 所以这个包不注册任何新内容，也不进游戏本体；它只用于系统建造过程/完成后的截图与无头冒烟。
+#
+# 用法：双击 (5,4) 的仓库选中它（钱从选中的仓库出）→ 按 B 开建造栏 → 选 extraction 分类里的石头钻头
+# （造价 10 石头、建造时间 5 秒，正好由仓库支付）→ 点 (9,4) 的矿石格放置；建造中截 sys_building 进度图，
+# 完成后截钻头（目标）图。
+id:"build_demo"
+name:"Build demo"
+version:"0.1"

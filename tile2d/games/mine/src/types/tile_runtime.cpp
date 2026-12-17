@@ -1,5 +1,7 @@
 #include <mine/types/tile_runtime.h>
 
+#include <mine/types/sys_building.h>
+
 #include <t2d/core/log.h>
 
 #include <algorithm>
@@ -71,6 +73,15 @@ TileRuntimeLibrary::TileRuntimeLibrary(const ContentRegistry& registry,
                                        std::shared_ptr<runtime::RuntimeContext> context)
     : context_(context != nullptr ? std::move(context) : std::make_shared<runtime::RuntimeContext>()) {
     ensure_generic_tile_types();
+    // The system building: the built-in intermediate plot every placement is built as. It is not
+    // content - no file describes it and the registry has no entry for it - so the library makes the
+    // one definition itself, out of the built-in tile type of the same name (docs/GAME_DESIGN.md
+    // section 1.57).
+    TileDefinition system;
+    system.kind = kSysBuildingKind;
+    system.name = std::string(kSysBuildingName);
+    system.tile_type = std::string(kSysBuildingName);
+    sys_building_ = build(system, registry);
     definitions_.reserve(definitions.size());
     for (const TileDefinition& definition : definitions) {
         if (!kind_is_a_tile(definition.kind)) continue;
@@ -87,13 +98,11 @@ void TileRuntimeLibrary::ensure_generic_tile_types() {
     // content reload exactly like the built-in ones.
     if (context_->tile_types().find(kStructureTileType) == nullptr) {
         register_tile(context_->tile_types(), context_->components(), kStructureTileType, "structure",
-                      {runtime::content::kPreviewComponent, runtime::content::kBuildingComponent},
-                      &kStructureTileFunctions);
+                      {runtime::content::kPreviewComponent}, &kStructureTileFunctions);
     }
     if (context_->tile_types().find(kMachineTileType) == nullptr) {
         register_tile(context_->tile_types(), context_->components(), kMachineTileType, "machine",
-                      {runtime::content::kTickerComponent, runtime::content::kPreviewComponent,
-                       runtime::content::kBuildingComponent},
+                      {runtime::content::kTickerComponent, runtime::content::kPreviewComponent},
                       &kMachineTileFunctions);
     }
 }
@@ -177,17 +186,6 @@ std::shared_ptr<RuntimeTileDefinition> TileRuntimeLibrary::build(const TileDefin
     runtime_definition.preview.spin_seconds = runtime_definition.definition.spin;
     runtime_definition.preview.spin_origin = runtime::content::Vec2f{
         runtime_definition.definition.spin_origin.x, runtime_definition.definition.spin_origin.y};
-    runtime_definition.building.seconds = runtime_definition.definition.building.seconds;
-    runtime_definition.building.material_count = 0;
-    for (const ContentStack& material : runtime_definition.definition.building.materials) {
-        if (runtime_definition.building.material_count >= runtime::content::kMaxBuildingMaterials) break;
-        runtime::content::BuildingMaterial& out =
-            runtime_definition.building.materials[runtime_definition.building.material_count++];
-        out.kind = static_cast<t2d::u32>(ContentKind::Item);
-        out.id = registry.find(ContentKind::Item, material.name);
-        out.count =
-            static_cast<t2d::u32>(std::min<usize>(material.count, std::numeric_limits<t2d::u32>::max()));
-    }
     runtime_definition.drill.dig_power = runtime_definition.definition.dig_power;
     // The task chain, resolved here, once, against the registry in force: the steps hold item ids, not
     // names, so completing one is a container lookup and never a string compare. A step whose item this
@@ -248,7 +246,6 @@ std::shared_ptr<RuntimeTileDefinition> TileRuntimeLibrary::build(const TileDefin
     const auto builtin_shared = [&](runtime::ComponentTypeId type_id) -> const void* {
         if (type_id == runtime::content::kContainerComponent) return &runtime_definition.container;
         if (type_id == runtime::content::kPreviewComponent) return &runtime_definition.preview;
-        if (type_id == runtime::content::kBuildingComponent) return &runtime_definition.building;
         if (type_id == runtime::content::kDrillComponent) return &runtime_definition.drill;
         if (type_id == runtime::content::kTaskComponent) return &runtime_definition.task;
         return nullptr;
@@ -256,12 +253,12 @@ std::shared_ptr<RuntimeTileDefinition> TileRuntimeLibrary::build(const TileDefin
     const auto shared_for = [&](runtime::ComponentTypeId type_id, usize index) -> const void* {
         if (type_id == runtime::content::kContainerComponent ||
             type_id == runtime::content::kPreviewComponent ||
-            type_id == runtime::content::kBuildingComponent ||
             type_id == runtime::content::kDrillComponent ||
             type_id == runtime::content::kTickerComponent ||
             type_id == runtime::content::kClickComponent ||
             type_id == runtime::content::kDragComponent ||
-            type_id == runtime::content::kTaskComponent) {
+            type_id == runtime::content::kTaskComponent ||
+            type_id == runtime::content::kSysBuildingComponent) {
             // Built-in components keep their per-content record; a tile type's shared array does not
             // replace what the content file says (it provides the records the game does not know).
             return builtin_shared(type_id);

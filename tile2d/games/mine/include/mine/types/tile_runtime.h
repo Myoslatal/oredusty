@@ -37,7 +37,6 @@ struct RuntimeTileDefinition {
     TileDefinition definition;
     runtime::content::ContainerShared container{};
     runtime::content::PreviewShared preview{};
-    runtime::content::BuildingShared building{};
     runtime::content::DrillShared drill{};
     /// The task chain this content declares, resolved against the registry at build time
     /// (docs/GAME_DESIGN.md section 1.52).
@@ -70,6 +69,13 @@ public:
     /// The definition for this kind and name, or nullptr when this load did not carry one.
     [[nodiscard]] const RuntimeTileDefinition* find(ContentKind kind, std::string_view name) const;
 
+    /// The definition of the system building: the built-in intermediate plot a placement exists as
+    /// while it is built. Not content, so it is not in the content list and has no file behind it; the
+    /// library builds it once, out of the built-in tile type (docs/GAME_DESIGN.md section 1.57).
+    [[nodiscard]] const std::shared_ptr<const RuntimeTileDefinition>& sys_building() const {
+        return sys_building_;
+    }
+
     /// The definition for this record, building one on demand when the content was registered without
     /// a file behind it (a mod's content, a test's fallback). The fallback is owned here.
     [[nodiscard]] std::shared_ptr<const RuntimeTileDefinition>
@@ -93,6 +99,7 @@ private:
     /// place and every Tile made earlier keeps seeing the same ComponentType.
     std::shared_ptr<runtime::RuntimeContext> context_;
     std::vector<std::shared_ptr<const RuntimeTileDefinition>> definitions_;
+    std::shared_ptr<const RuntimeTileDefinition> sys_building_;
     mutable std::vector<runtime::TileTypeId> listener_types_;
     mutable std::vector<std::shared_ptr<const RuntimeTileDefinition>> fallback_;
 };

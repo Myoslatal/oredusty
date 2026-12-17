@@ -72,6 +72,22 @@ struct SavedBuild {
     t2d::f32 seconds = 0.0f;
 };
 
+/// The plot whose task chain a PLOT record is about: the plot itself when it carries one, or the target
+/// of a system building that is still being built - a task block being put up has its task component on
+/// the target waiting beside the layer (docs/SAVE.md, docs/GAME_DESIGN.md section 1.57).
+[[nodiscard]] const types::Tile* task_owner(const MineLayer& layer, const types::Tile& plot) {
+    if (plot.has_task()) return &plot;
+    if (const types::Tile* target = layer.build_target(plot); target != nullptr && target->has_task()) {
+        return target;
+    }
+    return nullptr;
+}
+
+[[nodiscard]] types::Tile* task_owner(MineLayer& layer, types::Tile& plot) {
+    return const_cast<types::Tile*>(
+        task_owner(static_cast<const MineLayer&>(layer), static_cast<const types::Tile&>(plot)));
+}
+
 /// One custom-component state record, as the CMPT chunk writes it.
 struct SavedComponent {
     t2d::u32 plot = 0;
@@ -108,8 +124,8 @@ struct SavedComponent {
 
 t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& session,
                                const BuildingUnlocks& unlocks, const ResearchState& research,
-                               const BuildAnimation& builds, f32 world_seconds, t2d::Vec2 camera_center,
-                               f32 camera_zoom, const ContentRegistry& registry) {
+                               f32 world_seconds, t2d::Vec2 camera_center, f32 camera_zoom,
+                               const ContentRegistry& registry) {
     t2d::save::File file;
     file.game = std::string(kGameSaveName);
     file.game_version = kGameSaveVersion;
@@ -152,28 +168,35 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
     plots.write_u32(layer != nullptr ? static_cast<t2d::u32>(layer->plots().size()) : 0u);
     if (layer != nullptr) {
         for (const std::unique_ptr<types::Tile>& plot : layer->plots()) {
-            plots.write_u8(static_cast<t2d::u8>(plot->kind()));
-            plots.write_u32(plot->id());
+            // A system building is written as the target it will become, with under_construction set:
+            // the record is the shape a save had before system buildings existed, so a build that only
+            // knows the old format reads it as a plot going up and a BUIL record (docs/SAVE.md). Its
+            // cells, anchor, footprint and mirroring are the target's too.
+            const types::Tile* target = layer->build_target(*plot);
+            const types::Tile& state = target != nullptr ? *target : *plot;
+            const bool under_construction = target != nullptr;
+            plots.write_u8(static_cast<t2d::u8>(state.kind()));
+            plots.write_u32(state.id());
             plots.write_i32(plot->layer());
             plots.write_i32(plot->anchor().x);
             plots.write_i32(plot->anchor().y);
             plots.write_i32(plot->width());
             plots.write_i32(plot->height());
             plots.write_bool(plot->mirrored());
-            plots.write_bool(plot->under_construction());
-            const bool ticking = plot->is_ticking();
+            plots.write_bool(under_construction);
+            const bool ticking = state.is_ticking();
             plots.write_bool(ticking);
             if (ticking) {
-                plots.write_f32(plot->period_seconds());
-                plots.write_f32(plot->since_last_update());
+                plots.write_f32(state.period_seconds());
+                plots.write_f32(state.since_last_update());
             }
-            const bool drill = plot->is_drill();
+            const bool drill = state.is_drill();
             plots.write_bool(drill);
-            if (drill) plots.write_u32(static_cast<t2d::u32>(plot->produced()));
-            const types::Container container = plot->container();
+            if (drill) plots.write_u32(static_cast<t2d::u32>(state.produced()));
+            const types::Container container = state.container();
             const std::vector<types::ContainerSlot> slots = container.slots();
-            plots.write_bool(plot->has_container());
-            if (plot->has_container()) {
+            plots.write_bool(state.has_container());
+            if (state.has_container()) {
                 plots.write_u32(static_cast<t2d::u32>(slots.size()));
                 for (const types::ContainerSlot& slot : slots) {
                     plots.write_u8(static_cast<t2d::u8>(slot.kind));
@@ -192,7 +215,7 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
         Writer task_states;
         t2d::u32 task_plots = 0;
         for (const std::unique_ptr<types::Tile>& plot : layer->plots()) {
-            if (plot->has_task()) ++task_plots;
+            if (task_owner(*layer, *plot) != nullptr) ++task_plots;
         }
         if (task_plots > 0) {
             // The window is written as **remaining** seconds, not the time each delivery happened: a
@@ -202,15 +225,19 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
             task_states.write_u32(task_plots);
             for (t2d::usize index = 0; index < layer->plots().size(); ++index) {
                 const types::Tile& plot = *layer->plots()[index];
-                if (!plot.has_task()) continue;
+                // A task block being built carries its task chain on the target waiting beside the
+                // layer: the record is keyed by the plot's index and holds the owner's state
+                // (docs/SAVE.md).
+                const types::Tile* owner = task_owner(*layer, plot);
+                if (owner == nullptr) continue;
                 task_states.write_u32(static_cast<t2d::u32>(index));
-                const types::Task task = plot.task();
+                const types::Task task = owner->task();
                 const t2d::u32 current = static_cast<t2d::u32>(task.current());
                 task_states.write_u32(current);
                 // The built-in task data is read here the same way PLOT reads the other built-in
                 // component fields: TASK is the task component's other half (docs/SAVE.md).
                 const auto* task_data = static_cast<const runtime::content::TaskData*>(
-                    plot.object()->instance(runtime::content::kTaskComponent));
+                    owner->object()->instance(runtime::content::kTaskComponent));
                 t2d::f32 window = 0.0f;
                 if (const std::optional<types::TaskStepView> step = task.step(current);
                     step.has_value() && step->type == types::TaskType::Rate) {
@@ -248,35 +275,42 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
         const std::vector<std::unique_ptr<types::Tile>>& plots_in_layer = layer->plots();
         for (t2d::usize plot_index = 0; plot_index < plots_in_layer.size(); ++plot_index) {
             const types::Tile& plot = *plots_in_layer[plot_index];
-            const runtime::ObjectData* object = plot.object();
-            if (object == nullptr) continue;
-            for (const runtime::Archetype::ComponentLayout& layout : object->archetype().components()) {
-                const runtime::ComponentType* type = layout.type;
-                if (type == nullptr || runtime::content::is_builtin_component(type->type_id())) continue;
-                if (!type->has_save()) continue;
-                const void* data = plot.instance(type->type_id());
-                if (data == nullptr) continue;
-                const void* shared = plot.shared(type->type_id());
-                const t2d::u32 size = type->save_instance(shared, data, nullptr, 0);
-                if (size == 0) continue;
-                if (size > kMaxComponentBytes) {
-                    T2D_WARN("save: plot {} component {} needs {} bytes, over the save limit; skipped",
-                             plot_index, type->type_id(), size);
-                    continue;
+            // A system building's custom components live on the target it will become, so both objects
+            // are walked under the plot's index: a working plot and the plot that will replace it are
+            // one record to the rest of the save (docs/SAVE.md).
+            const auto collect = [&](const types::Tile& source) {
+                const runtime::ObjectData* object = source.object();
+                if (object == nullptr) return;
+                for (const runtime::Archetype::ComponentLayout& layout : object->archetype().components()) {
+                    const runtime::ComponentType* type = layout.type;
+                    if (type == nullptr || runtime::content::is_builtin_component(type->type_id())) continue;
+                    if (!type->has_save()) continue;
+                    const void* data = source.instance(type->type_id());
+                    if (data == nullptr) continue;
+                    const void* shared = source.shared(type->type_id());
+                    const t2d::u32 size = type->save_instance(shared, data, nullptr, 0);
+                    if (size == 0) continue;
+                    if (size > kMaxComponentBytes) {
+                        T2D_WARN("save: plot {} component {} needs {} bytes, over the save limit; skipped",
+                                 plot_index, type->type_id(), size);
+                        continue;
+                    }
+                    SavedComponent record;
+                    record.plot = static_cast<t2d::u32>(plot_index);
+                    record.type_id = type->type_id();
+                    record.version = type->version();
+                    record.size = size;
+                    record.bytes.resize(size);
+                    if (type->save_instance(shared, data, record.bytes.data(), size) != size) {
+                        T2D_WARN("save: plot {} component {} refused to write its state; skipped", plot_index,
+                                 type->type_id());
+                        continue;
+                    }
+                    component_records.push_back(std::move(record));
                 }
-                SavedComponent record;
-                record.plot = static_cast<t2d::u32>(plot_index);
-                record.type_id = type->type_id();
-                record.version = type->version();
-                record.size = size;
-                record.bytes.resize(size);
-                if (type->save_instance(shared, data, record.bytes.data(), size) != size) {
-                    T2D_WARN("save: plot {} component {} refused to write its state; skipped", plot_index,
-                             type->type_id());
-                    continue;
-                }
-                component_records.push_back(std::move(record));
-            }
+            };
+            collect(plot);
+            if (const types::Tile* target = layer->build_target(plot); target != nullptr) collect(*target);
         }
     }
     if (!component_records.empty()) {
@@ -315,18 +349,16 @@ t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& sess
     }
     file.chunks.push_back(t2d::save::Chunk{game_save_chunk::kEntities, kChunkVersion, entities.finish()});
 
-    // BUILD: the sweeps in progress, by the plot's place in the PLOT list.
+    // BUILD: the sweeps in progress, by the plot's place in the PLOT list - every system building, with
+    // the seconds it had run and the seconds it takes. The bytes are the format a build without system
+    // buildings wrote (docs/SAVE.md).
     std::vector<SavedBuild> records;
     if (layer != nullptr) {
-        for (const BuildAnimation::Build& build : builds.builds()) {
-            if (build.plot == nullptr) continue;
-            const std::vector<std::unique_ptr<types::Tile>>& placed = layer->plots();
-            for (t2d::usize index = 0; index < placed.size(); ++index) {
-                if (placed[index].get() == build.plot) {
-                    records.push_back(SavedBuild{static_cast<t2d::u32>(index), build.elapsed, build.seconds});
-                    break;
-                }
-            }
+        const std::vector<std::unique_ptr<types::Tile>>& placed = layer->plots();
+        for (t2d::usize index = 0; index < placed.size(); ++index) {
+            if (!placed[index]->is_sys_building()) continue;
+            const types::SysBuilding building = placed[index]->sys_building();
+            records.push_back(SavedBuild{static_cast<t2d::u32>(index), building.elapsed(), building.seconds()});
         }
     }
     Writer build_payload;
@@ -544,11 +576,26 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
         }
         if (!reader.empty()) return refuse("the BUIL chunk has bytes after its last record");
     }
+    // The BUIL records and the PLOT list are one statement: each record names a plot that is being
+    // built. Which plots those are is known before the layer is rebuilt, so the pairing is checked
+    // here and then followed as each plot is moved back onto the map (docs/SAVE.md).
+    std::vector<const SavedBuild*> build_for(saved_plots.size(), nullptr);
+    for (const SavedBuild& saved : saved_builds) {
+        if (static_cast<t2d::usize>(saved.plot) >= saved_plots.size()) {
+            return refuse(std::format("the BUIL chunk names plot {}, and the save has {} plots", saved.plot,
+                                      saved_plots.size()));
+        }
+        if (build_for[saved.plot] != nullptr) {
+            return refuse(std::format("the BUIL chunk names plot {} twice", saved.plot));
+        }
+        build_for[saved.plot] = &saved;
+    }
 
     // --- the layer, rebuilt in the saved order -----------------------------------------------------
     auto layer = std::make_unique<MineLayer>(layer_index, layer_shape, layer_seed);
     LayerBuildReport build_report;
-    for (const SavedPlot& saved : saved_plots) {
+    for (std::size_t saved_index = 0; saved_index < saved_plots.size(); ++saved_index) {
+        const SavedPlot& saved = saved_plots[saved_index];
         const auto kind = static_cast<ContentKind>(saved.kind);
         const ContentId current = remap.to_current(kind, saved.id);
         if (current == kNoContent) {
@@ -567,23 +614,64 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
         where.anchor = GridPos{saved.x, saved.y};
         where.width = saved.width;
         where.height = saved.height;
-        // Placed through the layer, not built by hand: the placement rules (footprint on the map, the
-        // tile layer, a drill that has ore under it) are the same on load as they were the first time.
-        types::Tile* plot = layer->place(registry, definitions, where, &build_report);
-        if (plot == nullptr) {
-            const std::string why = build_report.errors.empty() ? std::string("the layer refused it")
-                                                                : build_report.errors.back();
-            return refuse(std::format("plot '{}' at {},{} could not be placed again: {}", where.name, saved.x,
-                                      saved.y, why));
+        const SavedBuild* build = build_for[saved_index];
+        types::Tile* plot = nullptr;
+        // Where the saved built-in state (ticking, drill, container) goes: a plot placed directly owns
+        // it, a system building's target does (docs/SAVE.md).
+        types::Tile* state = nullptr;
+        if (build != nullptr) {
+            // A plot with a BUIL record is a system building that is being built: the record says the
+            // target is under construction, and the sweep it is at. The target comes back beside the
+            // layer and the swap happens when the sweep ends, exactly as it would have in play.
+            if (!saved.under_construction) {
+                return refuse(std::format("the BUIL chunk names plot {}, and that plot is not under construction",
+                                          build->plot));
+            }
+            if (!std::isfinite(build->seconds) || !(build->seconds > 0.0f) ||
+                !std::isfinite(build->elapsed) || !(build->elapsed >= 0.0f) ||
+                !(build->elapsed < build->seconds)) {
+                return refuse(std::format("plot {} is under construction, and its build cannot be restored ({}s "
+                                          "of {}s is not a sweep in progress)",
+                                          build->plot, build->elapsed, build->seconds));
+            }
+            plot = layer->place_sys_building(registry, definitions, where, build->seconds, &build_report);
+            if (plot == nullptr) {
+                const std::string why = build_report.errors.empty() ? std::string("the layer refused it")
+                                                                    : build_report.errors.back();
+                return refuse(std::format("plot '{}' at {},{} could not be placed again: {}", where.name,
+                                          saved.x, saved.y, why));
+            }
+            plot->set_mirrored(saved.mirrored);
+            plot->sys_building().set_elapsed(build->elapsed);
+            state = layer->build_target(*plot);
+            if (state == nullptr) {
+                return refuse(std::format("plot '{}' at {},{} lost its build target", where.name, saved.x,
+                                          saved.y));
+            }
+            state->set_mirrored(saved.mirrored);
+        } else {
+            if (saved.under_construction) {
+                return refuse(std::format("plot {} is under construction, and the save has no build for it",
+                                          saved_index));
+            }
+            // Placed through the layer, not built by hand: the placement rules (footprint on the map, the
+            // tile layer, a drill that has ore under it) are the same on load as they were the first time.
+            plot = layer->place(registry, definitions, where, &build_report);
+            if (plot == nullptr) {
+                const std::string why = build_report.errors.empty() ? std::string("the layer refused it")
+                                                                    : build_report.errors.back();
+                return refuse(std::format("plot '{}' at {},{} could not be placed again: {}", where.name,
+                                          saved.x, saved.y, why));
+            }
+            plot->set_mirrored(saved.mirrored);
+            state = plot;
         }
-        plot->set_mirrored(saved.mirrored);
-        plot->set_under_construction(saved.under_construction);
         if (saved.has_container) {
-            if (!plot->has_container()) {
+            if (!state->has_container()) {
                 return refuse(std::format("plot '{}' held things, and this build gives it no container",
                                           where.name));
             }
-            types::Container container = plot->container();
+            types::Container container = state->container();
             for (const SavedSlot& slot : saved.slots) {
                 const auto slot_kind = static_cast<ContentKind>(slot.kind);
                 const ContentId slot_id = remap.to_current(slot_kind, slot.id);
@@ -598,23 +686,23 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
             }
         }
         if (saved.ticking) {
-            if (!plot->is_ticking()) {
+            if (!state->is_ticking()) {
                 return refuse(std::format("plot '{}' was ticking, and this build made it scenery",
                                           where.name));
             }
-            plot->set_period_seconds(saved.period);
-            plot->set_since_last_update(saved.since_last_update);
-        } else if (plot->is_ticking()) {
+            state->set_period_seconds(saved.period);
+            state->set_since_last_update(saved.since_last_update);
+        } else if (state->is_ticking()) {
             return refuse(std::format("plot '{}' was not ticking, and this build made it an entity plot",
                                       where.name));
         }
         if (saved.drill) {
-            if (!plot->is_drill()) {
+            if (!state->is_drill()) {
                 return refuse(std::format("plot '{}' was mining, and this build made it something else",
                                           where.name));
             }
-            plot->set_produced(saved.produced);
-        } else if (plot->is_drill()) {
+            state->set_produced(saved.produced);
+        } else if (state->is_drill()) {
             return refuse(std::format("plot '{}' was not mining, and this build made it a drill",
                                       where.name));
         }
@@ -665,8 +753,10 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
                 return refuse(std::format("the TASK chunk names plot {} twice", plot_index));
             }
             seen[plot_index] = true;
-            types::Tile* plot = layer->plots()[plot_index].get();
-            if (!plot->has_task()) {
+            // The state belongs to the plot that owns the task chain: a task block being built keeps its
+            // chain on the target, which the record is about (docs/SAVE.md).
+            types::Tile* plot = task_owner(*layer, *layer->plots()[plot_index].get());
+            if (plot == nullptr) {
                 return refuse(
                     std::format("the TASK chunk names plot {}, and that plot has no tasks", plot_index));
             }
@@ -750,10 +840,10 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
         if (!reader.empty()) return refuse("the TASK chunk has bytes after its last record");
     }
 
-    // With the containers and the counts back, settle each task plot once: whatever the container holds
-    // toward the current step is delivered now, so a load and a live play agree about the box.
+    // With the containers and the counts back, settle each task chain once - the plot's own, or the
+    // target of a task block that is still being built - so a load and a live play agree about the box.
     for (const std::unique_ptr<types::Tile>& plot : layer->plots()) {
-        if (plot->has_task()) (void)plot->run_tasks();
+        if (types::Tile* owner = task_owner(*layer, *plot); owner != nullptr) (void)owner->run_tasks();
     }
 
     // --- CMPT: custom component state, if this save has any -----------------------------------------
@@ -792,9 +882,19 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
                 return refuse("a CMPT record has an unusable state size");
             }
             types::Tile* plot = layer->plots()[plot_index].get();
-            const runtime::ObjectData* object = plot->object();
+            // The component lives on the plot itself, or - for a system building - on the target it will
+            // become: TASK and CMPT name the plot by index whatever the owner is (docs/SAVE.md).
+            types::Tile* owner = plot;
+            const runtime::ObjectData* object = owner->object();
             const runtime::ComponentType* type =
                 object != nullptr ? object->archetype().type(type_id) : nullptr;
+            if (type == nullptr && plot->is_sys_building()) {
+                if (types::Tile* target = layer->build_target(*plot); target != nullptr) {
+                    owner = target;
+                    object = target->object();
+                    type = object != nullptr ? object->archetype().type(type_id) : nullptr;
+                }
+            }
             if (type == nullptr) {
                 return refuse(std::format("plot {} carries component type {}, which this build does not have",
                                           plot_index, type_id));
@@ -821,11 +921,11 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
             if (!reader.read_bytes(size, bytes)) {
                 return refuse(std::format("a CMPT state record cannot be read: {}", reader.error()));
             }
-            void* data = const_cast<void*>(plot->instance(type_id));
+            void* data = const_cast<void*>(owner->instance(type_id));
             if (data == nullptr) {
                 return refuse(std::format("plot {} has no data for component {}", plot_index, type_id));
             }
-            if (type->load_instance(plot->shared(type_id), data, bytes.data(), size) != size) {
+            if (type->load_instance(owner->shared(type_id), data, bytes.data(), size) != size) {
                 return refuse(
                     std::format("plot {} component {} refused its saved state", plot_index, type_id));
             }
@@ -869,38 +969,8 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
                                                    static_cast<t2d::usize>(saved.count)));
     }
 
-    // --- BUIL again: the sweeps, each with the time it had already run -----------------------------
-    // The chunk and the plots must agree: every record names a plot that is under construction, and every
-    // plot that is under construction has a record. A save that disagrees is refused, not guessed at: the
-    // two halves cannot both be right, and a plot that came back finished would hide a lost sweep.
-    BuildAnimation builds;
-    std::vector<bool> has_build(layer->plots().size(), false);
-    for (const SavedBuild& saved : saved_builds) {
-        if (static_cast<t2d::usize>(saved.plot) >= layer->plots().size()) {
-            return refuse(std::format("the BUIL chunk names plot {}, and the save has {} plots", saved.plot,
-                                      layer->plots().size()));
-        }
-        if (has_build[saved.plot]) {
-            return refuse(std::format("the BUIL chunk names plot {} twice", saved.plot));
-        }
-        has_build[saved.plot] = true;
-        types::Tile* plot = layer->plots()[saved.plot].get();
-        if (!plot->under_construction()) {
-            return refuse(std::format("the BUIL chunk names plot {}, and that plot is not under construction",
-                                      saved.plot));
-        }
-        if (!builds.restore(plot, saved.seconds, saved.elapsed)) {
-            return refuse(std::format("plot {} is under construction, and its build cannot be restored ({}s "
-                                      "of {}s is not a sweep in progress)",
-                                      saved.plot, saved.elapsed, saved.seconds));
-        }
-    }
-    for (t2d::usize index = 0; index < layer->plots().size(); ++index) {
-        if (layer->plots()[index]->under_construction() && !has_build[index]) {
-            return refuse(std::format("plot {} is under construction, and the save has no build for it",
-                                      index));
-        }
-    }
+    // Every sweep was restored as its plot was rebuilt - the BUIL records were paired with the PLOT
+    // records before the layer existed (docs/SAVE.md), so there is nothing left to apply here.
 
     auto world = std::make_unique<MineWorld>(world_seed, world_shape);
     world->install_layer(std::move(layer), std::move(build_report));
@@ -910,7 +980,6 @@ std::optional<GameSaveData> load_game_save(const t2d::save::File& file, const Co
     data.world = std::move(world);
     data.unlocks = std::move(unlocks);
     data.research = std::move(research);
-    data.builds = std::move(builds);
     data.world_seconds = world_seconds;
     data.camera_center = camera_center;
     data.camera_zoom = camera_zoom;

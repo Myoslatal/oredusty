@@ -1,9 +1,10 @@
 # A native runtime-type fixture: registers a component, a tile type and an override through the
-# version 2 mod surface. It is loaded by test_mod_runtime, not by the game's own tests.
+# runtime-type surface and submits both event-table trigger shapes through version 3. It is loaded by
+# test_mod_runtime, not by the game's own tests.
 id:"example_runtime"
 name:"Example (runtime types)"
 version:"1.0"
-description:"Registers a custom component and tile type and overrides the preview interface."
-api:2
+description:"Registers a custom component and tile type, overrides the preview interface and submits build.completed triggers."
+api:3
 native:"libexample_runtime.so"
 content:["content/marker.ecfg"]

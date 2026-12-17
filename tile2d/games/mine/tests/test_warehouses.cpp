@@ -160,17 +160,13 @@ T2D_TEST(a_warehouse_is_scenery_with_a_capacity_and_three_halves) {
     T2D_CHECK_FALSE(shed->on_click(GridPos{8, 8}));
     T2D_CHECK_FALSE(shed->click().open());
 
-    // A warehouse that is **still going up** takes no click at all: it answers as if the click had landed
-    // elsewhere, which is also what closes a panel it had open before its build started
-    // (docs/GAME_DESIGN.md section 1.37).
+    // A warehouse that is **still going up** is the system building, which has no click half at all: a
+    // click on those cells finds nothing to open and never reaches the warehouse's panel
+    // (docs/GAME_DESIGN.md sections 1.37, 1.57).
     T2D_CHECK(shed->on_click(GridPos{6, 5}));
     T2D_CHECK(shed->click().open());
-    shed->set_under_construction(true);
-    T2D_CHECK_FALSE(shed->on_click(GridPos{6, 5})); // on one of its own cells, and still not taken
+    T2D_CHECK(shed->on_click(GridPos{6, 5})); // closes again
     T2D_CHECK_FALSE(shed->click().open());
-    shed->set_under_construction(false);
-    T2D_CHECK(shed->on_click(GridPos{6, 5})); // done: it takes clicks again
-    T2D_CHECK(shed->click().open());
 }
 
 T2D_TEST(a_drop_dragged_onto_a_warehouse_goes_in) {
@@ -222,26 +218,31 @@ T2D_TEST(a_drop_dragged_onto_a_warehouse_goes_in) {
     T2D_CHECK_NEAR(second->position().x, 2.5f, 1e-5f);
     T2D_CHECK_EQ(shed->container().total(), 1u);
 
-    // A warehouse that is still going up takes no dragged drop: the pointer looks further down the tile
-    // layers, finds nothing, and the drop stays where it was let go - not Stored and not Refused, because
-    // nothing was asked to take it (docs/GAME_DESIGN.md section 1.37).
-    auto* third = &layer.adopt(std::make_unique<Drop>(ContentKind::Drop, chunk, t2d::Vec2{9.5f, 4.5f}));
-    shed->set_under_construction(true);
-    T2D_CHECK(drag.begin(layer, t2d::Vec2{9.5f, 4.5f}));
+    // A warehouse that is still going up is the system building, which has no drag half at all: the
+    // pointer looks further down the tile layers, finds nothing, and the drop stays where it was let go -
+    // not Stored and not Refused, because nothing was asked to take it (docs/GAME_DESIGN.md sections
+    // 1.37, 1.57).
+    LayerBuildReport building_report;
+    T2D_REQUIRE(layer.place_sys_building(fixture.registry, fixture.definitions,
+                                         at(ContentKind::Warehouse, "shed", 1, 9, 4), 5.0f, &building_report) !=
+                nullptr);
+    auto* third = &layer.adopt(std::make_unique<Drop>(ContentKind::Drop, chunk, t2d::Vec2{8.5f, 4.5f}));
+    T2D_CHECK(drag.begin(layer, t2d::Vec2{8.5f, 4.5f}));
     T2D_CHECK(drag.held() == third);
-    T2D_CHECK(drag.move_to(t2d::Vec2{6.5f, 5.5f}));
+    T2D_CHECK(drag.move_to(t2d::Vec2{9.5f, 4.5f}));
     T2D_CHECK(drag.end() == ReleaseResult::Left);
     T2D_CHECK(third->alive());
-    T2D_CHECK_NEAR(third->position().x, 6.5f, 1e-5f);
+    T2D_CHECK_NEAR(third->position().x, 9.5f, 1e-5f);
     T2D_CHECK_EQ(shed->container().total(), 1u); // nothing went in
 
-    // Done, and with room again (the first drop is taken back out for this): the same drop, let go on the
-    // same cell, goes in.
+    // Done, and with room again (the first drop is taken back out for this): the drop that was refused
+    // before, let go on the warehouse, goes in now.
     T2D_CHECK_EQ(shed->container().take(ContentKind::Drop, chunk), 1u);
-    shed->set_under_construction(false);
-    T2D_CHECK(drag.begin(layer, t2d::Vec2{6.5f, 5.5f}));
+    T2D_CHECK(drag.begin(layer, t2d::Vec2{2.5f, 2.5f}));
+    T2D_CHECK(drag.held() == second);
+    T2D_CHECK(drag.move_to(t2d::Vec2{6.5f, 5.5f}));
     T2D_CHECK(drag.end() == ReleaseResult::Stored);
-    T2D_CHECK_FALSE(third->alive());
+    T2D_CHECK_FALSE(second->alive());
     T2D_CHECK_EQ(shed->container().total(), 1u);
     T2D_CHECK_EQ(shed->container().count_of(ContentKind::Drop, chunk), 1u);
 

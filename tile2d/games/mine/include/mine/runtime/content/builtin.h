@@ -1,10 +1,10 @@
-// Mine - the built-in content: the eight component tables and the five tile types the mine itself is
+// Mine - the built-in content: the eight component tables and the six tile types the mine itself is
 // made of, plus the one operation that needs more than one component of the same object.
 //
 // Registration is one call. It is not part of the runtime core because it is content: a game or a mod
 // picks what it wants registered, and a dedicated server registers the same eight components without a
-// renderer. What the tile types mean (which components a floor, an ore, a warehouse, a drill or a task
-// block has) is written down in builtin.cpp beside their descriptors.
+// renderer. What the tile types mean (which components a floor, an ore, a warehouse, a drill, a task
+// block or the system building has) is written down in builtin.cpp beside their descriptors.
 #pragma once
 
 #include <mine/runtime/content/components.h>
@@ -29,7 +29,7 @@ extern const ClickFunctions kClickFunctions;
 extern const DragFunctions kDragFunctions;
 extern const TickerFunctions kTickerFunctions;
 extern const PreviewFunctions kPreviewFunctions;
-extern const BuildingFunctions kBuildingFunctions;
+extern const SysBuildingFunctions kSysBuildingFunctions;
 extern const DrillFunctions kDrillFunctions;
 extern const TaskFunctions kTaskFunctions;
 
@@ -45,12 +45,13 @@ extern const BuiltinTileFunctions kOreTileFunctions;
 extern const BuiltinTileFunctions kWarehouseTileFunctions;
 extern const BuiltinTileFunctions kDrillTileFunctions;
 extern const BuiltinTileFunctions kTaskBlockTileFunctions;
+extern const BuiltinTileFunctions kSysBuildingTileFunctions;
 
 static_assert(std::is_standard_layout_v<BuiltinTileFunctions>, "the tile table must stay C compatible");
 static_assert(std::is_trivially_copyable_v<BuiltinTileFunctions>, "the tile table must stay C compatible");
 static_assert(!std::is_polymorphic_v<BuiltinTileFunctions>, "the runtime must not need RTTI or a vtable");
 
-/// Registers the eight built-in components and the five built-in tile types, in that order, skipping
+/// Registers the eight built-in components and the six built-in tile types, in that order, skipping
 /// nothing on failure so a caller sees every problem. Returns true when everything registered. Each
 /// refusal is appended to \p errors when it is not null (the vector is not cleared first).
 [[nodiscard]] bool register_builtin_content(ComponentRegistry& components, TileTypeRegistry& tile_types,

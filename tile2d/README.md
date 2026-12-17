@@ -829,6 +829,36 @@ pack under `games/mine/tests/data/task_demo/` also shows a `machine:: task_block
 placed into it: the condition is unmet, met and then completes, and met while the hold is still
 counting).
 
+Placing a building puts a **system building** on the map first: `sys_building` is a built-in plot type that no
+content pack defines and no `ContentKind` names - it is sized to its target's footprint and stands on those
+cells while the build runs. A sweep is its `SysBuildingData.elapsed` of `seconds`: the layer advances it on
+every `tick` (not counted in what `tick` returns), the world view draws the scan line over the **target's**
+complete preview below it, and when the sweep ends the layer fires `build.completed` on the **whole game's
+event table** (`mine/events.h`, held by the `RuntimeContext` in `ContentPipeline`) and turns the plot into
+its target in place - same cells and footprint, the target's ticking and task halves live from then on. Any
+object can submit a trigger to that table: a `void()` or a `void(std::string_view info, GridPos position)`
+function pointer for a named event (`info` is the target's content name, `position` its anchor cell), and
+the same two shapes with a caller-owned context, which is what the mod host bridges C callbacks through. The
+world and every layer it plays are handed the one table (`MineWorld::use_events`), so triggers live across
+new worlds, loads and layer changes; the screen submits its own trigger once at startup and it logs
+`world: built <name> at x,y`. Native mods submit C callbacks through mod API version 3
+(`MineModApi::submit_event_trigger` / `submit_event_info_trigger` on `build.completed` /
+`kModBuildCompletedEvent`): a `void()` or a `void(const char* info, i32 x, i32 y)` function pointer
+submitted from `on_load()`, which the host removes before unloading the library or after an `on_load()` that
+refuses the module. Triggers are code, not save state (docs/GAME_DESIGN.md sections 1.57 and 1.58). While it
+is going up the system building has no click, drag, container or ticker - it cannot be selected, dropped on or
+run - and placing logs `world: building <name> at x,y (<seconds>s)`; an entry whose build time is 0 appears
+as its target at once.
+
+The demo pack under `games/mine/tests/data/build_demo/` shows the whole path: a 16x9 `build_showcase` layer
+with a stone warehouse at (5,4) holding 10 stone and stone ore at (9,4) - double-click the warehouse, press
+`B`, pick the stone drill under extraction and click the ore. The sweep runs for five seconds paid out of
+the warehouse; when it ends the log says `world: built stone at 9,4` and the drill sits on the ore.
+
+![A system building going up](games/mine/docs/images/sys_building_progress_en.png)
+
+![The target after the sweep](games/mine/docs/images/sys_building_done_en.png)
+
 Everything else under the entry belongs to the designer. A field the engine reads and cannot read is
 refused with the file named rather than ignored, and content the registry does not have builds the
 layer anyway and says so on screen — once, not once per cell. Endless mode still derives its layers
@@ -1013,8 +1043,8 @@ others record the last run before the split. No result here is estimated.
 
 | Preset | Result |
 |---|---|
-| `mine-debug` | 45/45 tests green (run in this checkout) |
-| `mine-release` | 45/45 tests green (run in this checkout) |
+| `mine-debug` | 48/48 tests green (run in this checkout) |
+| `mine-release` | 48/48 tests green (run in this checkout) |
 | `mine-asan` (Address + UB sanitizers) | not re-run after the build trees were split |
 | `mine-tsan` (ThreadSanitizer) | not re-run after the build trees were split |
 | `no-renderer` | 14/14 tests green (run in this checkout) |

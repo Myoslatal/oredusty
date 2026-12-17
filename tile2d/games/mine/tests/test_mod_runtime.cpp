@@ -90,7 +90,7 @@ private:
 [[nodiscard]] bool load_variant(const char* library, const std::vector<std::string>& expected) {
     Scratch scratch;
     scratch.write("variant/mod.ecfg",
-                  std::format("id:\"example_runtime\"\napi:2\nnative:\"libvariant.so\"\n"));
+                  std::format("id:\"example_runtime\"\napi:3\nnative:\"libvariant.so\"\n"));
     scratch.copy_in(library, "variant/libvariant.so");
 
     auto context = std::make_shared<runtime::RuntimeContext>();
@@ -219,7 +219,7 @@ T2D_TEST(a_module_registers_a_component_and_a_tile_type_that_the_game_builds) {
     world.install_layer(std::move(layer), build_report);
     const SessionConfig session;
     const t2d::save::File saved =
-        make_game_save(world, session, BuildingUnlocks{}, ResearchState{}, BuildAnimation{}, 0.0f,
+        make_game_save(world, session, BuildingUnlocks{}, ResearchState{}, 0.0f,
                        t2d::Vec2{0.0f, 0.0f}, 1.0f, registry);
     const t2d::save::Chunk* components = saved.find(game_save_chunk::kComponents);
     T2D_REQUIRE(components != nullptr);
@@ -374,6 +374,154 @@ T2D_TEST(the_mod_api_refuses_bad_abis_duplicates_and_unknown_interfaces) {
     T2D_CHECK(load_variant(T2D_TEST_RUNTIME_DUPLICATE, {"registered twice in one load"}));
     T2D_CHECK(load_variant(T2D_TEST_RUNTIME_MISSING_PREVIOUS, {"has no interface"}));
     T2D_CHECK(load_variant(T2D_TEST_RUNTIME_BAD_VERSION, {"is version 1, not 99"}));
+}
+
+T2D_TEST(a_mod_submits_both_trigger_shapes_to_the_games_event_table) {
+    // Version 3: a module submits a no-argument and an informed C callback while its on_load() runs;
+    // the host bridges them onto the game's one event table and takes them off again before the
+    // library closes (docs/GAME_DESIGN.md section 1.58).
+    auto context = std::make_shared<runtime::RuntimeContext>();
+    ContentRegistry registry;
+    ModHost host;
+    T2D_REQUIRE(host.api()->submit_event_trigger != nullptr);
+    T2D_REQUIRE(host.api()->submit_event_info_trigger != nullptr);
+    const ModLoadReport& report = host.load({T2D_TEST_RUNTIME_MODS_DIR}, registry, *context);
+    T2D_REQUIRE(report.mods.size() == 1u);
+    T2D_CHECK_MSG(report.clean(), "{}", report.errors.empty() ? std::string{} : report.errors.front());
+    T2D_CHECK_EQ(context->events().trigger_count(kBuildCompletedEvent), 2u);
+
+    ContentDefinitions definitions;
+    definitions.set_runtime_context(context);
+    for (const TileDefinition& definition : report.mods.front().definitions) definitions.add(definition);
+    const TileDefinition* marker = find_definition(definitions, "mod_marker");
+    T2D_REQUIRE(marker != nullptr);
+    const ContentId marker_id = registry.find(ContentKind::Structure, "mod_marker");
+    T2D_REQUIRE(marker_id != kNoContent);
+    const std::unique_ptr<types::Tile> tile =
+        types::make_tile(definitions, *marker, registry, marker_id, 0, GridPos{3, 4});
+    T2D_REQUIRE(tile != nullptr);
+    const auto* shared = static_cast<const u32*>(tile->shared(kMarkerComponent));
+    T2D_REQUIRE(shared != nullptr);
+    T2D_CHECK_EQ(shared[0], 31u);
+
+    // One fire runs both callbacks: the informed one gets the event's string and the anchor cell.
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{3, 4}), 2u);
+    T2D_CHECK_EQ(shared[0], 31u);
+    T2D_CHECK_EQ(shared[1], 1u); // plain_calls
+    T2D_CHECK_EQ(shared[2], 1u); // info_calls
+    T2D_CHECK_EQ(shared[3], 5u); // info_length: "stone"
+    T2D_CHECK_EQ(shared[4], static_cast<u32>('s' + 't' + 'o' + 'n' + 'e'));
+    T2D_CHECK_EQ(shared[5], 3u); // last_x
+    T2D_CHECK_EQ(shared[6], 4u); // last_y
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{3, 4}), 2u);
+    T2D_CHECK_EQ(shared[1], 2u);
+    T2D_CHECK_EQ(shared[2], 2u);
+
+    // Unloading takes both triggers off the table: firing after it calls no code that is gone.
+    host.unload();
+    T2D_CHECK_EQ(context->events().trigger_count(kBuildCompletedEvent), 0u);
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{3, 4}), 0u);
+
+    // Loading again submits them again; the fresh module's shared record starts at zero and counts.
+    registry.clear();
+    const ModLoadReport& reloaded = host.load({T2D_TEST_RUNTIME_MODS_DIR}, registry, *context);
+    T2D_REQUIRE(reloaded.mods.size() == 1u);
+    T2D_CHECK_MSG(reloaded.clean(), "{}", reloaded.errors.empty() ? std::string{} : reloaded.errors.front());
+    T2D_CHECK_EQ(context->events().trigger_count(kBuildCompletedEvent), 2u);
+    ContentDefinitions after_reload;
+    after_reload.set_runtime_context(context);
+    for (const TileDefinition& definition : reloaded.mods.front().definitions) after_reload.add(definition);
+    const TileDefinition* refreshed = after_reload.find_tile(ContentKind::Structure, "mod_marker");
+    T2D_REQUIRE(refreshed != nullptr);
+    const ContentId refreshed_id = registry.find(ContentKind::Structure, "mod_marker");
+    T2D_REQUIRE(refreshed_id != kNoContent);
+    const std::unique_ptr<types::Tile> fresh =
+        types::make_tile(after_reload, *refreshed, registry, refreshed_id, 0, GridPos{6, 6});
+    T2D_REQUIRE(fresh != nullptr);
+    const auto* fresh_shared = static_cast<const u32*>(fresh->shared(kMarkerComponent));
+    T2D_REQUIRE(fresh_shared != nullptr);
+    T2D_CHECK_EQ(fresh_shared[0], 31u);
+    T2D_CHECK_EQ(fresh_shared[1], 0u);
+    T2D_CHECK_EQ(fresh_shared[2], 0u);
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{3, 4}), 2u);
+    T2D_CHECK_EQ(fresh_shared[1], 1u);
+    T2D_CHECK_EQ(fresh_shared[2], 1u);
+    T2D_CHECK_EQ(fresh_shared[5], 3u);
+    T2D_CHECK_EQ(fresh_shared[6], 4u);
+}
+
+T2D_TEST(a_mod_trigger_hears_a_system_building_finish_through_the_games_table) {
+    // One table for the whole game: the mod's triggers, the world that hosts its content, and the
+    // layer the sweep runs in all meet on RuntimeContext::event_table (docs/GAME_DESIGN.md 1.57, 1.58).
+    auto context = std::make_shared<runtime::RuntimeContext>();
+    ContentRegistry registry;
+    ModHost host;
+    const ModLoadReport& report = host.load({T2D_TEST_RUNTIME_MODS_DIR}, registry, *context);
+    T2D_REQUIRE(report.mods.size() == 1u);
+    T2D_CHECK_MSG(report.clean(), "{}", report.errors.empty() ? std::string{} : report.errors.front());
+    ContentDefinitions definitions;
+    definitions.set_runtime_context(context);
+    for (const TileDefinition& definition : report.mods.front().definitions) definitions.add(definition);
+
+    MineWorld world(5, LayerShape{8, 8, 2});
+    world.set_generator(empty_layer_generator(LayerShape{8, 8, 2}));
+    T2D_CHECK(&world.events() != &context->events());
+    world.use_events(context->event_table());
+    T2D_CHECK(&world.events() == &context->events());
+    (void)world.enter(0, registry, definitions);
+    T2D_CHECK(&world.layer().events() == &context->events());
+
+    LayerBuildReport build;
+    PlacedContent where;
+    where.kind = ContentKind::Structure;
+    where.name = "mod_marker";
+    where.layer = 1;
+    where.anchor = GridPos{3, 4};
+    T2D_REQUIRE(world.layer().place_sys_building(registry, definitions, where, 1.0f, &build) != nullptr);
+
+    // The sweep ends: the layer fires build.completed with the target's content name and anchor cell,
+    // and both of the mod's C callbacks run.
+    T2D_CHECK_EQ(world.tick(1.0f), 0u);
+    const types::Tile* finished = world.layer().plot_at(1, GridPos{3, 4});
+    T2D_REQUIRE(finished != nullptr);
+    T2D_CHECK_FALSE(finished->is_sys_building());
+    T2D_REQUIRE(finished->has_component(kMarkerComponent));
+    const auto* shared = static_cast<const u32*>(finished->shared(kMarkerComponent));
+    T2D_REQUIRE(shared != nullptr);
+    T2D_CHECK_EQ(shared[0], 31u);
+    T2D_CHECK_EQ(shared[1], 1u);
+    T2D_CHECK_EQ(shared[2], 1u);
+    T2D_CHECK_EQ(shared[3], static_cast<u32>(std::string_view("mod_marker").size()));
+    u32 sum = 0;
+    for (const char character : std::string_view("mod_marker")) sum += static_cast<unsigned char>(character);
+    T2D_CHECK_EQ(shared[4], sum);
+    T2D_CHECK_EQ(shared[5], 3u);
+    T2D_CHECK_EQ(shared[6], 4u);
+
+    // A second fire still reaches both callbacks, with the new string and cell.
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{7, 2}), 2u);
+    T2D_CHECK_EQ(shared[1], 2u);
+    T2D_CHECK_EQ(shared[2], 2u);
+    T2D_CHECK_EQ(shared[3], 5u);
+    T2D_CHECK_EQ(shared[5], 7u);
+    T2D_CHECK_EQ(shared[6], 2u);
+}
+
+T2D_TEST(a_module_that_refuses_after_submitting_triggers_leaves_none_behind) {
+    // The submit_fail variant accepts both triggers and then returns 34: the host has to take them off
+    // the table before closing the library.
+    Scratch scratch;
+    scratch.write("submit_fail/mod.ecfg",
+                  "id:\"example_runtime\"\napi:3\nnative:\"libvariant.so\"\n");
+    scratch.copy_in(T2D_TEST_RUNTIME_SUBMIT_FAIL, "submit_fail/libvariant.so");
+    auto context = std::make_shared<runtime::RuntimeContext>();
+    ContentRegistry registry;
+    ModHost host;
+    const ModLoadReport& report = host.load({scratch.root()}, registry, *context);
+    T2D_CHECK(mentions(report.errors, "on_load() returned 34"));
+    T2D_CHECK_EQ(host.native_count(), 0u);
+    T2D_CHECK_EQ(context->events().trigger_count(kBuildCompletedEvent), 0u);
+    T2D_CHECK_EQ(context->events().fire(kBuildCompletedEvent, "stone", GridPos{0, 0}), 0u);
 }
 
 T2D_TEST_MAIN

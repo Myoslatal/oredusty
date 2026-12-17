@@ -3,7 +3,6 @@
 //
 // The content in here is a **test double**: names like "vein" or "rig" are the fixture's, not the game's -
 // the game names no content at all (docs/GAME_DESIGN.md section 7).
-#include <mine/build_animation.h>
 #include <mine/types/tile_definition.h>
 #include <mine/world.h>
 
@@ -541,27 +540,39 @@ drill::
 }
 
 T2D_TEST(a_drill_that_is_still_going_up_does_not_mine) {
-    Rig rig(2.0f, 1.0f, "chunk");
-    T2D_REQUIRE(rig.drill != nullptr);
-
-    // A drill being built is on the map, but it does not run: a machine that mined while it was still
-    // going up would produce out of nothing (docs/GAME_DESIGN.md section 1.37).
-    BuildAnimation sweep;
-    sweep.start(rig.drill, 5.0f);
-    T2D_CHECK(rig.drill->under_construction());
-    T2D_CHECK_EQ(rig.layer.tick(10.0f), 0u); // it does not even take its turn ...
-    T2D_CHECK_EQ(rig.drill->produced(), 0u); // ... and throws nothing out
-    T2D_CHECK_EQ(rig.layer.entity_count(), 0u);
-
+    Fixture fixture;
+    const ContentId chunk = fixture.add_item("chunk");
+    fixture.add_floor("dirt");
+    fixture.add_ore("vein", 2.0f, "chunk");
+    fixture.add_drill("rig", 1.0f);
+    MineLayer layer(0, LayerShape{24, 16, 3}, 1);
+    LayerBuildReport report;
+    (void)layer.place(fixture.registry, fixture.definitions, at(ContentKind::Floor, "dirt", 0, 5, 5), &report);
+    (void)layer.place(fixture.registry, fixture.definitions, at(ContentKind::Ore, "vein", 1, 5, 5), &report);
+    // A drill being built is the system building, not a drill: a machine that mined while it was still
+    // going up would produce out of nothing (docs/GAME_DESIGN.md sections 1.37, 1.57).
+    Tile* building = layer.place_sys_building(fixture.registry, fixture.definitions,
+                                              at(ContentKind::Drill, "rig", 2, 5, 5), 5.0f, &report);
+    T2D_REQUIRE(building != nullptr);
+    T2D_CHECK(building->is_sys_building());
+    T2D_CHECK_EQ(layer.ticking_count(), 0u);
+    T2D_CHECK_EQ(layer.tick(4.0f), 0u); // it does not even take its turn ...
+    T2D_CHECK_EQ(layer.entity_count(), 0u); // ... and throws nothing out
+    T2D_CHECK_EQ(layer.tick(4.0f), 0u); // the finishing tick still does not run it ...
+    T2D_CHECK_EQ(layer.entity_count(), 0u);
+    T2D_REQUIRE(layer.ticking_count() == 1u);
+    Tile* drill = layer.plot_at(2, GridPos{5, 5});
+    T2D_REQUIRE(drill != nullptr);
+    T2D_CHECK_FALSE(drill->is_sys_building());
+    T2D_CHECK(drill->is_drill());
     // Done: the five seconds it spent going up are not owed to it, so its first turn is a whole period
     // (2 s: hardness 2 / power 1) after it is finished, not at once.
-    sweep.advance(5.0f);
-    T2D_CHECK_FALSE(rig.drill->under_construction());
-    T2D_CHECK_EQ(rig.layer.tick(1.0f), 0u);
-    T2D_CHECK_EQ(rig.drill->produced(), 0u);
-    T2D_CHECK_EQ(rig.layer.tick(1.0f), 1u);
-    T2D_CHECK_EQ(rig.drill->produced(), 1u);
-    T2D_CHECK_EQ(rig.layer.entity_count(), 1u);
+    T2D_CHECK_EQ(layer.tick(1.0f), 0u);
+    T2D_CHECK_EQ(drill->produced(), 0u);
+    T2D_CHECK_EQ(layer.tick(1.0f), 1u);
+    T2D_CHECK_EQ(drill->produced(), 1u);
+    T2D_CHECK_EQ(layer.entity_count(), 1u);
+    T2D_CHECK_EQ(drill->job().drop_id, chunk);
 }
 
 T2D_TEST(a_drill_piles_up_what_it_throws) {

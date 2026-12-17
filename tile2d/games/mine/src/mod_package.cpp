@@ -128,6 +128,16 @@ int mod_override_component_interface(void* self, u64 type_id, u32 interface_id, 
                            : 1;
 }
 
+int mod_submit_event_trigger(void* self, const char* event, MineEventTriggerFn trigger) {
+    ModHost* host = host_of(self);
+    return host != nullptr ? host->api_submit_event_trigger(self, event, trigger) : 1;
+}
+
+int mod_submit_event_info_trigger(void* self, const char* event, MineEventInfoTriggerFn trigger) {
+    ModHost* host = host_of(self);
+    return host != nullptr ? host->api_submit_event_info_trigger(self, event, trigger) : 1;
+}
+
 } // namespace
 
 // --- the manifest ---------------------------------------------------------------------------------
@@ -247,6 +257,8 @@ ModHost::ModHost() {
     api_.register_component = &mod_register_component;
     api_.register_tile_type = &mod_register_tile_type;
     api_.override_component_interface = &mod_override_component_interface;
+    api_.submit_event_trigger = &mod_submit_event_trigger;
+    api_.submit_event_info_trigger = &mod_submit_event_info_trigger;
 }
 
 ModHost::~ModHost() {
@@ -565,6 +577,9 @@ void ModHost::unload() {
             ModContext context{this, index - 1};
             slot.desc->on_unload(&context);
         }
+        // The module's event triggers go before its code does: the table must not hold a pointer into a
+        // library that is about to be closed. The runtime context is still alive here.
+        remove_slot_event_triggers(slot);
         slot.desc = nullptr;
         slot.module.reset();
     }
@@ -623,6 +638,9 @@ bool ModHost::load_native(Slot& slot, const ModManifest& manifest) {
         // close it again. Custom types stay registered (a reload refreshes them in place), but no object
         // is left on a table in code that is about to be unmapped.
         restore_slot_overrides(slot_index);
+        // Triggers a module submitted before refusing itself are removed too: the table would otherwise
+        // keep calling into a library that is being closed right now.
+        remove_slot_event_triggers(slot);
         slot.desc = nullptr;
         slot.module.reset();
         return fail(std::format("on_load() returned {}", result));
@@ -851,6 +869,75 @@ int ModHost::api_override_component_interface(void* self, u64 type_id, u32 inter
         return 1;
     }
     overrides_.push_back(Override{type_id, interface_id, static_cast<usize>(slot - slots_.data())});
+    return 0;
+}
+
+void ModHost::event_trigger_plain(void* context) {
+    auto* record = static_cast<EventTrigger*>(context);
+    if (record != nullptr && record->plain != nullptr) record->plain();
+}
+
+void ModHost::event_trigger_informed(void* context, std::string_view info, GridPos position) {
+    auto* record = static_cast<EventTrigger*>(context);
+    if (record == nullptr || record->informed == nullptr) return;
+    // The C shape takes a 0-terminated string that is only valid during the call. A string_view is not
+    // promised to be terminated, so the text is copied into a std::string first.
+    const std::string text(info);
+    record->informed(text.c_str(), static_cast<i32>(position.x), static_cast<i32>(position.y));
+}
+
+void ModHost::remove_slot_event_triggers(Slot& slot) {
+    if (runtime_context_ != nullptr) {
+        for (const std::unique_ptr<EventTrigger>& record : slot.event_triggers) {
+            (void)runtime_context_->events().remove_context(record.get());
+        }
+    }
+    slot.event_triggers.clear();
+}
+
+int ModHost::api_submit_event_trigger(void* self, const char* event, MineEventTriggerFn trigger) {
+    Slot* slot = loaded_slot(self, "submit_event_trigger");
+    if (slot == nullptr) return 1;
+    if (runtime_context_ == nullptr) {
+        record_error(*slot, "submit_event_trigger: this host has no runtime context");
+        return 1;
+    }
+    if (event == nullptr || event[0] == '\0') {
+        record_error(*slot, "submit_event_trigger got an empty event name");
+        return 1;
+    }
+    if (trigger == nullptr) {
+        record_error(*slot, "submit_event_trigger got a null trigger");
+        return 1;
+    }
+    auto record = std::make_unique<EventTrigger>();
+    record->plain = trigger;
+    EventTrigger* raw = record.get();
+    slot->event_triggers.push_back(std::move(record));
+    runtime_context_->events().submit(event, &ModHost::event_trigger_plain, raw);
+    return 0;
+}
+
+int ModHost::api_submit_event_info_trigger(void* self, const char* event, MineEventInfoTriggerFn trigger) {
+    Slot* slot = loaded_slot(self, "submit_event_info_trigger");
+    if (slot == nullptr) return 1;
+    if (runtime_context_ == nullptr) {
+        record_error(*slot, "submit_event_info_trigger: this host has no runtime context");
+        return 1;
+    }
+    if (event == nullptr || event[0] == '\0') {
+        record_error(*slot, "submit_event_info_trigger got an empty event name");
+        return 1;
+    }
+    if (trigger == nullptr) {
+        record_error(*slot, "submit_event_info_trigger got a null trigger");
+        return 1;
+    }
+    auto record = std::make_unique<EventTrigger>();
+    record->informed = trigger;
+    EventTrigger* raw = record.get();
+    slot->event_triggers.push_back(std::move(record));
+    runtime_context_->events().submit(event, &ModHost::event_trigger_informed, raw);
     return 0;
 }
 

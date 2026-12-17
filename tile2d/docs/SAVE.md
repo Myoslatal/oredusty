@@ -133,15 +133,23 @@ RSCH、TASK 与 CMPT 可选：
 | `META` | 会话（模式/角色/种子/端口/连接地址）、世界形状与种子、层的编号/形状/种子、世界时钟、镜头中心与缩放 |
 | `CONT` | 写档时的注册表**名字表**（kind + name），读档时按名字把存档的 id 翻成本次构建的 id |
 | `UNLK` | 建筑解锁表（`BuildingUnlocks::serialize`：'UNL1' + 版本 + 每行 kind/id/unlocked） |
-| `PLOT` | 每块地的 kind/id、所在层、锚点、尺寸、镜像、建造中、计时参数、钻头产量、容器内容；**按放置顺序** |
+| `PLOT` | 每块地的 kind/id、所在层、锚点、尺寸、镜像、建造中、计时参数、钻头产量、容器内容；**按放置顺序**。建造中的地块写的是它**将要变成的目标**的身份与状态，`under_construction` 位写 true（见下） |
 | `ENTT` | 地上的掉落物：kind/id、位置、数量（堆） |
-| `BUIL` | 进行中的建造扫描线：地块在 `PLOT` 里的下标、已扫时间、总时间 |
+| `BUIL` | 进行中的建造扫描线（`sys_building` 地块）：地块在 `PLOT` 里的下标、已扫时间、总时间；字节格式与旧版完全相同 |
 | `RSCH` | 已研究的科技节点（`ResearchState::serialize`：'RST1' + 版本 + 每行 kind/id/researched）。**可选**：旧存档没有它，读档按无研究处理 |
 | `CMPT` | 自定义组件状态。**可选**：没有自定义状态时不写；旧存档没有它，读档按组件自身默认值。格式：count u32，随后每条 plot u32（`PLOT` 下标）+ type_id u64 + schema version u32 + size u32 + bytes |
 | `TASK` | 任务方块做到哪一步，以及 rate 步的实时进度（`docs/GAME_DESIGN.md` §1.52–§1.55）。**可选**：没有任务方块时不写；旧存档没有它，读档时每个任务方块都从 0 开始。**chunk 版本 2**：count u32，随后每条 plot u32（`PLOT` 下标）+ completed u32 + held f32 + entries u32（≤ `kMaxTaskWindowEntries`），再随后 entries 条 remaining f32（**剩余秒数**）+ amount u32（只写有 task 组件的地块）。**版本 1**（plot u32 + completed u32）仍可读 |
 
 `PLOT` 的字节布局没有变，但字段来源已经是运行时组件：container 槽位来自 `ContainerData`，ticking
-的 period/elapsed 来自 `TickerData`，drill 的 produced 来自 `DrillData`，建造中来自 `BuildingData`。
+的 period/elapsed 来自 `TickerData`，drill 的 produced 来自 `DrillData`。**建造中的地块**在运行时是
+`sys_building`（`docs/GAME_DESIGN.md` §1.57，`docs/RUNTIME.md`）：它站在 `build_target()` 给出的目标
+地块的格子上，本身没有 container/ticker/drill，所以 `PLOT` 里那条记录写的是**目标的** kind/id、
+ticking、drill、container 及其状态，而 layer/锚点/尺寸/镜像取 `sys_building` 自己的（与目标相同），
+`under_construction` 位写 **true**；`BUIL` 里按 `PLOT` 下标写 `sys_building` 的 elapsed 与 seconds。
+也就是说，新构建写出的 `PLOT`/`BUIL` 字节与旧构建写出的**一模一样**：旧构建读新档时看到“正在建造的
+目标地块 + 一条扫描线记录”，照旧按 `under_construction` 恢复；新构建读旧档时，看到 `under_construction`
+为 true 且 `BUIL` 有对应记录，就把它读成 `sys_building` 半建状态，扫完时换成目标。旧构建不认识
+`sys_building` 这个名字，但它的存档里从不出现这个名字——这正是这条兼容路径成立的原因。
 `tile_type` **不写进存档**：它属于内容定义，读档时按 `CONT` 的名字表找到本次构建的定义，再由
 `TileDefinition.tile_type` 在同一套共享 `TileTypeRegistry` 里解析。因此读一份用自定义 tile 的存档，
 提供该 tile 类型的 dlopen 模组必须已加载；否则该内容会被当作不可翻译而整档拒绝（与缺任何其它内容
@@ -152,8 +160,15 @@ save/load 回调、且这次确实返回了字节的组件；它按保存时的 
 不存在、schema 版本不符、回调拒绝、同一 plot/type 重复、或指向内置组件，都整档拒绝；CMPT 不
 存在则正常按默认状态读回。PLOT 的字节布局没有变化，旧存档不需要重写。
 
-TASK 只写有 task 组件的地块（在 PLOT 里按放置顺序），读档时按同一个下标找回地块：下标越界、指向
-没有 task 的地块、同一地块出现两次，都整档拒绝。保存的 completed 若比本次构建给这块地的任务数还大
+**TASK 与 CMPT 的拥有者**：一条记录总是按 `PLOT` 下标写、按同一个下标读，但状态可能属于另一块地
+——任务链/自定义组件在 `sys_building` 上时，拥有者是 `build_target()` 的目标（建造中的任务方块
+把任务链放在目标上，`sys_building` 自己只有 sys_building 组件、它的内置组件不写 CMPT）。写出时
+先看 `PLOT` 自己有没有该组件，没有且它是 `sys_building` 就看目标；读入时同样先找 `PLOT` 自己、
+再找目标。读档结束的结算循环对每个地块的拥有者各跑一次，目标也在内。
+
+TASK 只写有 task 组件的地块（在 PLOT 里按放置顺序；建造中的任务方块，任务链在它的目标上，见下
+面的“拥有者”一段），读档时按同一个下标找回地块的拥有者：下标越界、指向没有 task 的地块、同一地块
+出现两次，都整档拒绝。保存的 completed 若比本次构建给这块地的任务数还大
 （设计者把任务改短了），**夹到任务总数**并往 `report.warnings` 写一条说明——内容变了不是丢整座矿的
 理由。TASK 不存在则每个任务方块都从 0 开始；容器里的物品照旧由 PLOT 恢复，读档结束对每个任务方块
 跑一次结算，让容器里已经够数的物品立即成为进度。
@@ -173,10 +188,18 @@ TASK **版本 2** 不只存 `completed`：它把 rate 步的**已持续秒数 he
 
 * 六个必需 chunk 必须都在、版本都是 1；认不得的 chunk 被忽略而不是报错（新存档旧游戏仍能读）。
 * `CONT` 的名字表必须能**完整**翻译：存档里有、本次构建没有的内容，整档拒绝（并报出缺了哪些）。
-* 地块按存档顺序经 `MineLayer::place` 重新放置，所以放置规则（层、格子、钻头底下要有矿）第二次也照样生效；
-  一块放不下、或容器装不下存档里的东西，整档拒绝。
-* `BUIL` 与 `PLOT` 的“建造中”必须一致：每块建造中的地块恰好有一条能恢复的 `BUIL`，`BUIL` 指向的地块必须
-  正在建造、同一块不能出现两次、已经扫完的不算“进行中”。不一致就拒绝，而不是猜。
+* 地块按存档顺序经 `MineLayer::place`（普通地块）或 `MineLayer::place_sys_building`（`BUIL` 里有的
+  地块，按保存的 seconds 建 `sys_building`，目标按保存的 kind/id 经 `CONT` 翻译）重新放置，所以放置
+  规则（层、格子、钻头底下要有矿）第二次也照样生效；一块放不下、或容器装不下存档里的东西，整档拒绝。
+* `BUIL` 与 `PLOT` 的“建造中”必须一致，而且这是**先配对、再重建**的：先读 `BUIL` 并预校验下标在
+  范围内、同一块地不出现两次（越界报“has N plots”，重复报“twice”）。有 `BUIL` 的地块必须是
+  `under_construction` 的（否则报“not under construction”），`seconds` 必须有限且 > 0、`elapsed`
+  有限且 ≥ 0 且 < `seconds`（否则报“cannot be restored”），然后才按 `sys_building` 重建，并把保存的
+  mirrored 同步到 `sys_building` 与目标、把 elapsed 设回扫线、把保存的 ticking/drill/container 状态
+  与校验恢复到目标（与目标实际有没有该组件核对，不一致整档拒绝；容器放不下也拒绝）。没有 `BUIL` 的
+  地块若 `under_construction` 为 true 就拒绝（“is under construction, and the save has no build for
+  it”），为 false 才是普通地块。读回的世界里，`sys_building` 地块的扫线会继续走，扫完时换成目标
+  并发出 `build.completed`。
 * 掉落物用 `adopt` 原样放回，不再合并：堆的大小和位置与存档一致。
 * 已销毁但还没被 tick 扫掉的掉落物**不写进存档**（只写 `alive()` 的），否则它会在读档时复活。
 * 镜像计数在全部地块放好之后用 `MineLayer::recount_mirrored()` 重新统计：放置时按层 RNG 掷的骰子不是存档里的那个。

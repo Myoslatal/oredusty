@@ -253,14 +253,25 @@ TilePreview preview_get(const void* shared, void*, f32 seconds) {
     return preview;
 }
 
-u8 building_under_construction(const void*, void* data) {
-    const BuildingData* building = static_cast<const BuildingData*>(data);
-    return building != nullptr && building->under_construction != 0 ? 1 : 0;
+f32 sys_building_progress(const void*, void* data) {
+    const SysBuildingData* building = static_cast<const SysBuildingData*>(data);
+    if (building == nullptr) return 0.0f;
+    if (!(building->seconds > 0.0f)) return 1.0f;
+    const f32 progress = building->elapsed / building->seconds;
+    if (!(progress > 0.0f)) return 0.0f;
+    return progress >= 1.0f ? 1.0f : progress;
 }
 
-void building_set_under_construction(const void*, void* data, u8 value) {
-    auto* building = static_cast<BuildingData*>(data);
-    if (building != nullptr) building->under_construction = value != 0 ? 1 : 0;
+u8 sys_building_finished(const void*, void* data) {
+    const SysBuildingData* building = static_cast<const SysBuildingData*>(data);
+    return building != nullptr && building->elapsed >= building->seconds ? 1u : 0u;
+}
+
+u8 sys_building_advance(const void*, void* data, f32 delta_seconds) {
+    auto* building = static_cast<SysBuildingData*>(data);
+    if (building == nullptr) return 0;
+    if (delta_seconds > 0.0f) building->elapsed += delta_seconds;
+    return sys_building_finished(nullptr, data);
 }
 
 [[nodiscard]] f32 drill_period(const void* shared, const DrillData& drill) {
@@ -337,6 +348,10 @@ const char* task_block_role() {
     return "task_block";
 }
 
+const char* sys_building_role() {
+    return "sys_building";
+}
+
 } // namespace
 
 const ContainerFunctions kContainerFunctions = {
@@ -355,9 +370,9 @@ const DragFunctions kDragFunctions = {
 const TickerFunctions kTickerFunctions = {
     {static_cast<u32>(sizeof(TickerFunctions)), 1}, &ticker_advance, &ticker_period};
 const PreviewFunctions kPreviewFunctions = {{static_cast<u32>(sizeof(PreviewFunctions)), 1}, &preview_get};
-const BuildingFunctions kBuildingFunctions = {{static_cast<u32>(sizeof(BuildingFunctions)), 1},
-                                              &building_under_construction,
-                                              &building_set_under_construction};
+const SysBuildingFunctions kSysBuildingFunctions = {
+    {static_cast<u32>(sizeof(SysBuildingFunctions)), 1}, &sys_building_progress,
+    &sys_building_finished, &sys_building_advance};
 const DrillFunctions kDrillFunctions = {
     {static_cast<u32>(sizeof(DrillFunctions)), 1}, &drill_tick, &drill_produced};
 
@@ -375,6 +390,8 @@ const BuiltinTileFunctions kDrillTileFunctions = {{static_cast<u32>(sizeof(Built
                                                   &drill_role};
 const BuiltinTileFunctions kTaskBlockTileFunctions = {
     {static_cast<u32>(sizeof(BuiltinTileFunctions)), 1}, &task_block_role};
+const BuiltinTileFunctions kSysBuildingTileFunctions = {
+    {static_cast<u32>(sizeof(BuiltinTileFunctions)), 1}, &sys_building_role};
 
 } // namespace content
 } // namespace mine::runtime

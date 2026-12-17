@@ -15,6 +15,7 @@
 
 #include <mine/types/click.h>
 #include <mine/types/container.h>
+#include <mine/types/sys_building.h>
 #include <mine/types/task.h>
 
 #include <t2d/core/math2d.h>
@@ -154,11 +155,9 @@ public:
     // --- the passes -------------------------------------------------------------------------------
     [[nodiscard]] bool dirty() const { return dirty_; }
     void mark_dirty() { dirty_ = true; }
-    /// Brings the plot up to date if it is dirty and not still being built. There is no virtual hook:
-    /// the per-content refresh logic is a component table when content needs it.
+    /// Brings the plot up to date if it is dirty. There is no virtual hook: the per-content refresh
+    /// logic is a component table when content needs it.
     bool refresh();
-    [[nodiscard]] bool under_construction() const;
-    void set_under_construction(bool value);
 
     // --- ticker -----------------------------------------------------------------------------------
     [[nodiscard]] bool is_ticking() const;
@@ -186,6 +185,16 @@ public:
     usize drill_tick(f32 elapsed_seconds);
     [[nodiscard]] t2d::u64 drill_rng() const;
     [[nodiscard]] t2d::u32 drill_side() const;
+
+    // --- system building --------------------------------------------------------------------------
+    /// True when the plot is the built-in intermediate plot a placement exists as while it is built.
+    /// It is not content: it has no registry entry, and its own name is kSysBuildingName
+    /// (docs/GAME_DESIGN.md section 1.57).
+    [[nodiscard]] bool has_sys_building() const;
+    [[nodiscard]] bool is_sys_building() const { return has_sys_building(); }
+    /// The plot's build state: what it will become and how far the sweep has got. A plot that is not a
+    /// system building answers an invalid view.
+    [[nodiscard]] SysBuilding sys_building() const;
 
     // --- task -------------------------------------------------------------------------------------
     /// True when the plot carries the task component. A plot whose content declares no tasks still answers
@@ -221,9 +230,9 @@ private:
     [[nodiscard]] const runtime::content::PreviewFunctions* preview_functions() const;
     [[nodiscard]] const runtime::content::ClickFunctions* click_functions() const;
     [[nodiscard]] const runtime::content::DragFunctions* drag_functions() const;
-    [[nodiscard]] const runtime::content::BuildingFunctions* building_functions() const;
     [[nodiscard]] const runtime::content::TickerFunctions* ticker_functions() const;
     [[nodiscard]] const runtime::content::DrillFunctions* drill_functions() const;
+    [[nodiscard]] const runtime::content::SysBuildingFunctions* sys_building_functions() const;
     [[nodiscard]] const runtime::content::TaskFunctions* task_functions() const;
     /// The layer's clock in seconds, or 0 for a plot in no layer: what a task window is measured against.
     [[nodiscard]] f32 now_seconds() const;

@@ -334,18 +334,13 @@ T2D_TEST(a_click_settles_the_container_before_it_opens) {
     T2D_CHECK(plot->click().open());
     T2D_CHECK_EQ(plot->container().total(), 0u);
 
-    // A click that landed somewhere else neither settles nor counts; a plot still going up does not
-    // settle either (it is not something the player has yet). The chain is complete by now, so the stock
-    // stays where it is: there is no step left to consume it.
+    // A click that landed somewhere else neither settles nor counts. (A task block still going up is
+    // the system building, which has no click at all - test_sys_building covers the sweep.) The chain is
+    // complete by now, so the stock stays where it is: there is no step left to consume it.
     T2D_CHECK_EQ(plot->container().add(ContentKind::Item, stone, 10), 10u);
     T2D_CHECK_FALSE(plot->on_click(GridPos{9, 9}));
     T2D_CHECK_EQ(plot->task().current(), 1u);
     T2D_CHECK_EQ(plot->container().total(), 10u);
-    plot->set_under_construction(true);
-    T2D_CHECK_FALSE(plot->on_click(GridPos{2, 3}));
-    T2D_CHECK_EQ(plot->task().current(), 1u);
-    T2D_CHECK_EQ(plot->container().total(), 10u);
-    plot->set_under_construction(false);
     T2D_CHECK(plot->on_click(GridPos{2, 3}));
     T2D_CHECK_EQ(plot->task().current(), 1u);
     T2D_CHECK_EQ(plot->container().total(), 10u);

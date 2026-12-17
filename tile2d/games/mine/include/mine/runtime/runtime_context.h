@@ -7,9 +7,11 @@
 // live object holds a ComponentType pointer, so the pointer must stay valid across a reload.
 #pragma once
 
+#include <mine/events.h>
 #include <mine/runtime/component_registry.h>
 #include <mine/runtime/tile_type.h>
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -33,6 +35,16 @@ public:
     [[nodiscard]] const ComponentRegistry& components() const { return components_; }
     [[nodiscard]] TileTypeRegistry& tile_types() { return tile_types_; }
     [[nodiscard]] const TileTypeRegistry& tile_types() const { return tile_types_; }
+
+    /// The **whole game's** event table (docs/GAME_DESIGN.md sections 1.57 and 1.58): one per context,
+    /// so it lives as long as the content does - across new worlds, loads and content reloads. Every
+    /// world and layer plays on it (MineWorld::use_events), the screen submits its own trigger once
+    /// after the first load, and the mod host submits a mod's triggers while it loads and removes them
+    /// with EventTable::remove_context() before unloading the library. A trigger is code, not save
+    /// state: nothing about it is written to a save.
+    [[nodiscard]] EventTable& events() { return *events_; }
+    [[nodiscard]] const EventTable& events() const { return *events_; }
+    [[nodiscard]] const std::shared_ptr<EventTable>& event_table() const { return events_; }
 
     /// Registers (or refreshes, when this mod registered the same id on a previous load) a component
     /// from a mod. A built-in id, or an id owned by another mod, is refused. \p error gets the reason.
@@ -70,6 +82,9 @@ private:
 
     void notify_tile_type(TileTypeId type_id);
     std::vector<TileTypeListenerEntry> tile_type_listeners_;
+    /// The whole game's event table, held by shared pointer so worlds and layers keep using the same
+    /// table when the context moves on to other content.
+    std::shared_ptr<EventTable> events_ = std::make_shared<EventTable>();
     ComponentRegistry components_;
     TileTypeRegistry tile_types_;
     std::unordered_map<ComponentTypeId, std::string> component_owners_;

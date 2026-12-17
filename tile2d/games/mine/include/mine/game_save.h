@@ -18,7 +18,6 @@
 // (t2d::save::write_file, with the .t2dsave extension - see t2d::save::with_extension).
 #pragma once
 
-#include <mine/build_animation.h>
 #include <mine/building_unlocks.h>
 #include <mine/content_loader.h>
 #include <mine/registry.h>
@@ -88,7 +87,6 @@ struct GameSaveData {
     std::unique_ptr<MineWorld> world;
     BuildingUnlocks unlocks;
     ResearchState research;
-    BuildAnimation builds;
     f32 world_seconds = 0.0f;
     t2d::Vec2 camera_center{};
     f32 camera_zoom = 1.0f;
@@ -101,8 +99,7 @@ struct GameSaveData {
 /// is being played.
 [[nodiscard]] t2d::save::File make_game_save(const MineWorld& world, const SessionConfig& session,
                                              const BuildingUnlocks& unlocks, const ResearchState& research,
-                                             const BuildAnimation& builds, f32 world_seconds,
-                                             t2d::Vec2 camera_center, f32 camera_zoom,
+                                             f32 world_seconds, t2d::Vec2 camera_center, f32 camera_zoom,
                                              const ContentRegistry& registry);
 
 /// Rebuilds the state make_game_save() wrote. Anything that cannot come back exactly - a chunk that is

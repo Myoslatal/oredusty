@@ -6,9 +6,9 @@
 // not spell out. The header itself is C++ because a mod is C++, but the ABI it declares is C.
 //
 // Growing the API: append new function pointers at the end of MineModApi; kModApiVersion is bumped when
-// a release adds a surface a module must opt into (this release appended the runtime type registration
-// fields and bumped to 2). struct_size is what lets a host tell how much of the struct a module knows
-// about; it must never read past the size it was given.
+// a release adds a surface a module must opt into (version 2 appended the runtime type registration
+// fields; version 3 appended event-table trigger submission). struct_size is what lets a host tell how
+// much of the struct a module knows about; it must never read past the size it was given.
 #pragma once
 
 #include <mine/registry.h> // ContentKind / ContentId, so a mod names them instead of guessing numbers
@@ -19,15 +19,29 @@
 
 namespace mine {
 
+using t2d::i32;
 using t2d::i64;
 using t2d::u32;
 
 /// Bumped when a field of MineModApi or MineModDesc changes shape or meaning. A module that was built
 /// against another version is refused with a message instead of being called through a wrong layout.
 /// Version 2 appended the runtime registration surface: custom components and tile types, their
-/// lookups, and registration-time interface overrides. The prefix is unchanged; a module built for
-/// version 1 is refused by abi_version before any new field is read.
-inline constexpr u32 kModApiVersion = 2;
+/// lookups, and registration-time interface overrides. Version 3 appended event-table trigger
+/// submission (the game's one event table, docs/GAME_DESIGN.md sections 1.57 and 1.58). The prefix is
+/// unchanged; a module built for an older version is refused by abi_version before any new field is
+/// read.
+inline constexpr u32 kModApiVersion = 3;
+
+/// A trigger a module submits to the game's event table through the C surface (version 3). It is either
+/// the no-argument shape or the string + cell shape: \p info is the event's string (for build.completed:
+/// the target content's name), \p x and \p y are the anchor cell. The string is the host's and is only
+/// valid during the call; a mod that keeps it must copy it. The trigger only runs while the module is
+/// loaded: the host removes every trigger a module submitted before unloading it.
+using MineEventTriggerFn = void (*)();
+using MineEventInfoTriggerFn = void (*)(const char* info, i32 x, i32 y);
+/// The name of the event a system building fires when its sweep finishes (the same text as
+/// kBuildCompletedEvent in mine/events.h).
+inline constexpr const char* kModBuildCompletedEvent = "build.completed";
 
 /// What the game hands to a native module.
 ///
@@ -67,6 +81,15 @@ struct MineModApi {
     /// previous table is written to \p previous for call chaining. Only valid while the module's
     /// on_load() is running: the host restores the registration tables before unloading it.
     MineOverrideInterfaceFn override_component_interface;
+
+    // --- version 3: the game's event table ---------------------------------------------------------
+    /// Submits a trigger to a named event on the game's event table. Only valid while on_load() is
+    /// running. The host removes every trigger a module submitted before unloading it (reload or
+    /// shutdown) and after an on_load() that refuses the module. Returns 0 on success; non-zero (and
+    /// logged) for an empty event name, a null trigger, or a host without a runtime context.
+    int (*submit_event_trigger)(void* self, const char* event, MineEventTriggerFn trigger);
+    /// The same for a trigger that receives the event's string and cell.
+    int (*submit_event_info_trigger)(void* self, const char* event, MineEventInfoTriggerFn trigger);
 };
 
 /// What a native module exports.

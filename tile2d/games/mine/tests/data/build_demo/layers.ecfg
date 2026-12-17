@@ -1,0 +1,36 @@
+# 截图/冒烟用内容包的一层：build_showcase（排在游戏本体 layer:: entrance:: 之后，index 1）。
+#
+# 16x9、三层瓦片层：地板 dirt（层 0）、(9,4) 一块石头矿石（层 1）、(5,4) 一座装着 10 块石头的石头仓库（层 2）。
+# 用途（lead 的输入服务器脚本）：
+#   1) 双击 (5,4) 的石头仓库选中它（建造的钱从选中的仓库里出）；
+#   2) 按 B 开建造栏，选 extraction 分类里的石头钻头（造价 10 石头、建造时间 5 秒，正好由仓库支付）；
+#   3) 点 (9,4) 的矿石格放置：层里先出现一个系统内置的 sys_building 中间方块（占钻头的格子和 footprint，
+#      不是钻头本身），扫描线 5 秒扫过目标（钻头）的完整预览——中途截 sys_building 进度图；
+#   4) 扫完触发 build.completed，日志出现 "world: built stone at 9,4"，中间方块原地变成钻头——截目标图。
+# 仓库里的 10 块石头正好够造价，建造完成后仓库为空。
+
+layer::
+    build_showcase::
+        size::
+            width:16
+            height:9
+            tile_layers:3
+        floor::
+            layer:0
+            full_flash:"dirt"
+        place_block::
+            bank::
+                kind:"warehouse"
+                content:"stone"
+                layer:2
+                x:5
+                y:4
+                subobject::
+                    container::
+                        items:["stone",10]
+            vein::
+                kind:"ore"
+                content:"stone"
+                layer:1
+                x:9
+                y:4

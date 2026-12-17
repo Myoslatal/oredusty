@@ -149,11 +149,9 @@ T2D_TEST(the_refresh_pass_is_a_dirty_flag_and_a_construction_state) {
     T2D_CHECK_FALSE(plot->refresh());
     plot->mark_dirty();
     T2D_CHECK(plot->refresh());
+    // A plot going up is the system building, not this plot: it is not drawn while it is being built,
+    // so there is no "refresh postponed" state on a plot at all (docs/GAME_DESIGN.md section 1.57).
     plot->mark_dirty();
-    plot->set_under_construction(true);
-    T2D_CHECK_FALSE(plot->refresh());
-    T2D_CHECK(plot->dirty()); // owed after the sweep is done
-    plot->set_under_construction(false);
     T2D_CHECK(plot->refresh());
 }
 

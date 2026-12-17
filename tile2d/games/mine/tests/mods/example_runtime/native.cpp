@@ -34,13 +34,44 @@ struct MarkerData {
 };
 
 /// The per-tile-type shared record. Two tile types use the same component with different values, which
-/// is how the test proves the shared pointer comes from the type and not from the component.
+/// is how the test proves the shared pointer comes from the type and not from the component. The event
+/// callbacks below write what they were handed into the first record's tail: bump stays word 0, so the
+/// tests that read shared[0] keep working, and the event test reads the words after it.
 struct MarkerShared {
     u32 bump;
+    u32 plain_calls;
+    u32 info_calls;
+    u32 info_length;
+    u32 info_sum;
+    u32 last_x;
+    u32 last_y;
 };
 
-MarkerShared g_marker_shared{31u};
-MarkerShared g_marker_shared_alt{47u};
+MarkerShared g_marker_shared{31u, 0u, 0u, 0u, 0u, 0u, 0u};
+MarkerShared g_marker_shared_alt{47u, 0u, 0u, 0u, 0u, 0u, 0u};
+
+/// The version 3 callbacks: the no-argument shape counts itself; the informed one records the string
+/// (length and the sum of its bytes) and the cell, so the test can check every argument crossed the C
+/// line. They only touch g_marker_shared.
+[[maybe_unused]] void event_plain() {
+    ++g_marker_shared.plain_calls;
+}
+
+[[maybe_unused]] void event_informed(const char* info, mine::i32 x, mine::i32 y) {
+    ++g_marker_shared.info_calls;
+    u32 length = 0;
+    u32 sum = 0;
+    if (info != nullptr) {
+        for (const char* at = info; *at != '\0'; ++at) {
+            ++length;
+            sum += static_cast<unsigned char>(*at);
+        }
+    }
+    g_marker_shared.info_length = length;
+    g_marker_shared.info_sum = sum;
+    g_marker_shared.last_x = static_cast<u32>(x);
+    g_marker_shared.last_y = static_cast<u32>(y);
+}
 
 void marker_construct(void* data) {
     auto* marker = static_cast<MarkerData*>(data);
@@ -160,6 +191,12 @@ int on_load(const MineModApi* api, void* self) {
         return 24;
     }
     return 0;
+#elif defined(EXAMPLE_RUNTIME_SUBMIT_FAIL)
+    // Both triggers are accepted, then the module refuses itself: the host has to remove what it took
+    // before closing the library (the cleanup path, docs/GAME_DESIGN.md section 1.58).
+    if (api->submit_event_trigger(self, mine::kModBuildCompletedEvent, &event_plain) != 0) return 32;
+    if (api->submit_event_info_trigger(self, mine::kModBuildCompletedEvent, &event_informed) != 0) return 33;
+    return 34;
 #else
     if (api->register_component(self, &component) != 0) return 10;
     if (api->find_component(self, "example:marker") != kMarkerComponent) return 11;
@@ -192,6 +229,11 @@ int on_load(const MineModApi* api, void* self) {
         return 14;
     }
     g_previous_preview = static_cast<const mine::runtime::content::PreviewFunctions*>(previous);
+
+    // Version 3: both C trigger shapes on the game's one event table. The host removes them before the
+    // library is unloaded.
+    if (api->submit_event_trigger(self, mine::kModBuildCompletedEvent, &event_plain) != 0) return 30;
+    if (api->submit_event_info_trigger(self, mine::kModBuildCompletedEvent, &event_informed) != 0) return 31;
     return 0;
 #endif
 }
